@@ -299,7 +299,10 @@ const convergePkCollisions = async (
 
 export type HistoricalMessage = IncomingMessage & { createdAt?: Date }
 
+export type InsertedCoexistEcho = { id: string; createdAt: Date }
+
 export type BulkImportMessagesResult = {
+  insertedEchoes: InsertedCoexistEcho[]
   importedMessages: number
   skippedMessages: number
   /** Attachment row IDs inserted alongside imported messages. Empty when no
@@ -528,6 +531,7 @@ export type HistoricalContactMessages = {
 }
 
 export type BulkImportHistoricalResult = {
+  insertedEchoes: InsertedCoexistEcho[]
   importedContacts: number
   importedMessages: number
   skippedContacts: number
@@ -582,6 +586,7 @@ export const bulkImportMessages = async (props: {
   } = props
 
   const empty: BulkImportMessagesResult = {
+    insertedEchoes: [],
     importedMessages: 0,
     skippedMessages: 0,
     insertedAttachmentIds: [],
@@ -699,6 +704,16 @@ export const bulkImportMessages = async (props: {
     }
   }
 
+  const echoSourceIds = new Set(
+    messages
+      .filter(
+        (m) =>
+          m.contentAttributes &&
+          "coexistEcho" in m.contentAttributes &&
+          m.contentAttributes.coexistEcho === true,
+      )
+      .map((m) => m.sourceId),
+  )
   const importedMessages = insertedRows.length
   const skippedMessages = messages.length - importedMessages
 
@@ -798,6 +813,14 @@ export const bulkImportMessages = async (props: {
     importedMessages,
     skippedMessages,
     insertedAttachmentIds,
+    insertedEchoes: insertedRows.flatMap((row) => {
+      const createdAt = row.sourceId
+        ? messageCreatedAtBySourceId.get(row.sourceId)
+        : undefined
+      return row.sourceId && echoSourceIds.has(row.sourceId) && createdAt
+        ? [{ id: row.id, createdAt }]
+        : []
+    }),
     newestMessageAt,
     oldestMessageAt,
     newestIncomingMessageAt,
@@ -835,6 +858,7 @@ export const bulkImportHistorical = async (props: {
     contactInboxIds.set(sourceId, link.contactInboxId)
   }
 
+  const insertedEchoes: InsertedCoexistEcho[] = []
   let importedMessages = 0
   let skippedMessages = 0
   let failedMessages = 0
@@ -869,6 +893,7 @@ export const bulkImportHistorical = async (props: {
             conversationId: link.conversationId,
             messages: entry.messages,
           })
+          insertedEchoes.push(...res.insertedEchoes)
           importedMessages += res.importedMessages
           skippedMessages += res.skippedMessages
           for (const id of res.insertedAttachmentIds) {
@@ -910,6 +935,7 @@ export const bulkImportHistorical = async (props: {
     failedMessages,
     contactInboxIds,
     insertedAttachmentIds,
+    insertedEchoes,
     failureReason: contactsResult.failureReason,
   }
 }

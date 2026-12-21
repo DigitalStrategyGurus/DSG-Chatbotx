@@ -218,7 +218,14 @@ describe("extractFromValue — edits/revokes/media follow-ups (value.messages[])
     })
 
     expect(result.revokes).toEqual([
-      { sourceId: "wamid.original-1", contactWaId: "user.9373005" },
+      {
+        sourceId: "wamid.original-1",
+        contactWaId: "user.9373005",
+        by: "contact",
+        at: undefined,
+        eventId: "wamid.revoke-1",
+        forward: false,
+      },
     ])
   })
 
@@ -241,6 +248,10 @@ describe("extractFromValue — edits/revokes/media follow-ups (value.messages[])
     expect(result.edits).toEqual([
       {
         sourceId: "wamid.original-2",
+        by: "contact",
+        at: undefined,
+        eventId: "wamid.edit-1",
+        forward: false,
         contactWaId: "user.9373006",
         text: "edited text",
         attachment: null,

@@ -193,6 +193,7 @@ describe("bulkImportHistorical", () => {
       failedMessages: 0,
       contactInboxIds: new Map(),
       insertedAttachmentIds: [],
+      insertedEchoes: [],
       failureReason: undefined,
     })
     // `bulkImportChannelContacts` is always called (it owns the

@@ -217,6 +217,41 @@ describe("bulkImportMessages", () => {
     )
   })
 
+  test("forkpatch 8 returns only newly inserted echoes; conflicts and history are absent", async () => {
+    const echo = {
+      ...makeMessage("wamid.echo"),
+      messageType: "outgoing" as const,
+      contentAttributes: { coexistEcho: true },
+    }
+    const history = {
+      ...makeMessage("wamid.history"),
+      messageType: "outgoing" as const,
+    }
+    mockBulkCreate
+      .mockResolvedValueOnce([
+        { id: "100", sourceId: echo.sourceId },
+        { id: "101", sourceId: history.sourceId },
+      ])
+      .mockResolvedValueOnce([])
+    const first = await bulkImportMessages({
+      ...BASE_PROPS,
+      messages: [echo, history],
+    })
+    expect(first.insertedEchoes).toEqual([
+      { id: "100", createdAt: echo.createdAt },
+    ])
+    expect(mockBulkCreate.mock.calls[0]?.[0][0]).toMatchObject({
+      senderType: "user",
+      senderId: null,
+      contentAttributes: { coexistEcho: true },
+    })
+    const replay = await bulkImportMessages({
+      ...BASE_PROPS,
+      messages: [echo, history],
+    })
+    expect(replay.insertedEchoes).toEqual([])
+  })
+
   test("returns empty result when messages array is empty", async () => {
     const result = await bulkImportMessages({ ...BASE_PROPS, messages: [] })
 

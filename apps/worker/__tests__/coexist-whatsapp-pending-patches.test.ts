@@ -7,15 +7,24 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
  * See brief-coexist-history-lifecycle.md §D.
  */
 const {
+  mockMarkOriginalMessage,
   mockBulkCreateAttachments,
   mockBulkPatchContentAttributes,
   mockFindByInboxAndSourceIds,
   mockFindManyBySourceIds,
 } = vi.hoisted(() => ({
+  mockMarkOriginalMessage: vi.fn().mockResolvedValue(null),
   mockBulkCreateAttachments: vi.fn(),
   mockBulkPatchContentAttributes: vi.fn(),
   mockFindByInboxAndSourceIds: vi.fn(),
   mockFindManyBySourceIds: vi.fn(),
+}))
+
+vi.mock("@chatbotx.io/business/message/mark-original", () => ({
+  markOriginalMessage: mockMarkOriginalMessage,
+}))
+vi.mock("../src/events/message/handlers/forward-message-event", () => ({
+  enqueueMessageEvent: vi.fn(),
 }))
 
 vi.mock("@chatbotx.io/database/repositories", () => ({
@@ -283,11 +292,7 @@ describe("applyPostBatchPatches — pending patch carry-over", () => {
     expect(mockFindManyBySourceIds).not.toHaveBeenCalled()
   })
 
-  // The single-write test in coexist-whatsapp-flush.test.ts counts `db.update`
-  // calls the repository path never issues, so it proves nothing about bounded
-  // round-trips. This does: K edits + K revokes that all RESOLVE must collapse
-  // into exactly one bulkPatchContentAttributes call and one message lookup.
-  it("K resolved edits + K revokes issue exactly one bulkPatchContentAttributes call", async () => {
+  it("resolved edits and revokes use the shared atomic mark operation", async () => {
     const K = 3
     const contactWaIds = Array.from({ length: K }, (_, i) => `6012345670${i}`)
     wireContactInbox(
@@ -335,19 +340,17 @@ describe("applyPostBatchPatches — pending patch carry-over", () => {
     })
 
     expect(result.unresolved).toEqual([])
-    // ONE lookup and ONE patch write for all 2K patches — not 2K round-trips.
     expect(mockFindManyBySourceIds).toHaveBeenCalledTimes(1)
-    expect(mockBulkPatchContentAttributes).toHaveBeenCalledTimes(1)
-    const [patchArgs] = mockBulkPatchContentAttributes.mock.calls[0] as [
-      { patches: { overlay: Record<string, unknown> }[] },
-    ]
-    expect(patchArgs.patches).toHaveLength(2 * K)
+    expect(mockMarkOriginalMessage).toHaveBeenCalledTimes(2 * K)
     expect(
-      patchArgs.patches.filter((patch) => patch.overlay.edited === true),
+      mockMarkOriginalMessage.mock.calls.filter(([p]) => p.kind === "edit"),
     ).toHaveLength(K)
     expect(
-      patchArgs.patches.filter((patch) => patch.overlay.revoked === true),
+      mockMarkOriginalMessage.mock.calls.filter(([p]) => p.kind === "revoke"),
     ).toHaveLength(K)
+    expect(
+      mockMarkOriginalMessage.mock.calls.every(([p]) => p.by === "contact"),
+    ).toBe(true)
     // No attachments in this scenario, so no attachment round-trip either.
     expect(mockBulkCreateAttachments).not.toHaveBeenCalled()
   })

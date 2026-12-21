@@ -20,6 +20,7 @@ import {
   type IntegrationJobMessageStatus,
 } from "@chatbotx.io/worker-config"
 import type { Job } from "bullmq"
+import { enqueueMessageEvent } from "../../events/message/handlers/forward-message-event"
 import { logger } from "../../lib/logger"
 import {
   allIntegrations,
@@ -119,6 +120,33 @@ export const handleMessageStatus = async (
       inbox.workspaceId,
       getSafeSinceTime(contactInbox.lastMessageAt, 365 * 24 * 60 * 60 * 1000),
     )
+
+    // DSG forkpatch 8: sent has no analytics/contact side effects.
+    if (
+      message &&
+      ["sent", "delivered", "read", "failed"].includes(eventStatus)
+    ) {
+      const code = (payload.error as { code?: unknown } | undefined)?.code
+      await enqueueMessageEvent({
+        event: "message_status",
+        workspaceId: inbox.workspaceId,
+        inboxId: inbox.id,
+        channel: inbox.channel,
+        messageId: message.id,
+        messageCreatedAt: new Date(message.createdAt).toISOString(),
+        status: eventStatus as "sent" | "delivered" | "read" | "failed",
+        statusAt: (
+          normalizeEpochTimestamp(payload.timestamp) ?? new Date()
+        ).toISOString(),
+        ...(eventStatus === "failed" &&
+        (typeof code === "string" || typeof code === "number")
+          ? { error: { code } }
+          : {}),
+      })
+    }
+    if (eventStatus === "sent") {
+      return
+    }
 
     const seenAt =
       eventStatus === "read"

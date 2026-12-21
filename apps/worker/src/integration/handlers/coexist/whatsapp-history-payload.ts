@@ -154,6 +154,8 @@ const waEchoSchema = z
     audio: waMediaSchema.optional(),
     document: waMediaSchema.optional(),
     sticker: waMediaSchema.optional(),
+    edit: waEditSchema.optional(),
+    revoke: waRevokeSchema.optional(),
   })
   .passthrough()
 
@@ -473,6 +475,36 @@ const collectThread = (
       customerWaId,
       customerUserId,
     })
+    if (message.type === "revoke" || message.type === "edit") {
+      const original =
+        message.type === "revoke"
+          ? message.revoke?.original_message_id
+          : message.edit?.original_message_id
+      const provenance = {
+        by: isOutgoing ? ("business" as const) : ("contact" as const),
+        at: toDate(message.timestamp)?.toISOString(),
+        eventId: message.id,
+        forward: false,
+      }
+      if (original) {
+        if (message.type === "revoke") {
+          acc.revokes.push({
+            sourceId: original,
+            contactWaId: customerWaId,
+            ...provenance,
+          })
+        } else {
+          acc.edits.push({
+            sourceId: original,
+            contactWaId: customerWaId,
+            text: message.edit?.message?.text?.body ?? null,
+            attachment: null,
+            ...provenance,
+          })
+        }
+      }
+      continue
+    }
     const text = message.text?.body ?? (message.type ? `[${message.type}]` : "")
     const media = extractMedia(message)
     const attachment = media
@@ -553,6 +585,31 @@ const collectEchoes = (
       echo.to_user_id,
       lookups,
     )
+    const provenance = {
+      by: "business" as const,
+      at: toDate(echo.timestamp)?.toISOString(),
+      eventId: echo.id,
+      forward: true,
+    }
+    if (echo.type === "revoke" || echo.type === "edit") {
+      const contactWaId = contact.sourceId
+      if (echo.type === "revoke" && echo.revoke?.original_message_id) {
+        acc.revokes.push({
+          sourceId: echo.revoke.original_message_id,
+          contactWaId,
+          ...provenance,
+        })
+      } else if (echo.type === "edit" && echo.edit?.original_message_id) {
+        acc.edits.push({
+          sourceId: echo.edit.original_message_id,
+          contactWaId,
+          text: echo.edit.message?.text?.body ?? null,
+          attachment: null,
+          ...provenance,
+        })
+      }
+      continue
+    }
     const text = echo.text?.body ?? (echo.type ? `[${echo.type}]` : "")
     const media = extractMedia(echo)
     const attachment = media
@@ -562,6 +619,7 @@ const collectEchoes = (
       contact,
       message: {
         sourceId: echo.id,
+        contentAttributes: { coexistEcho: true },
         messageType: "outgoing",
         contentType: "text",
         text,
@@ -585,7 +643,14 @@ const collectPatches = (value: WaValue, acc: ExtractAccumulator): void => {
     if (message.type === "revoke" || message.revoke) {
       const original = message.revoke?.original_message_id
       if (original && contactWaId) {
-        acc.revokes.push({ sourceId: original, contactWaId })
+        acc.revokes.push({
+          sourceId: original,
+          contactWaId,
+          by: "contact",
+          at: toDate(message.timestamp)?.toISOString(),
+          eventId: message.id,
+          forward: false,
+        })
       }
       continue
     }
@@ -627,6 +692,10 @@ const collectEdit = (
   acc.edits.push({
     sourceId: original,
     contactWaId,
+    by: "contact",
+    at: toDate(message.timestamp)?.toISOString(),
+    eventId: message.id,
+    forward: false,
     text: message.edit?.message?.text?.body ?? null,
     attachment: editedMedia
       ? buildWaIncomingAttachment(editedMedia.fileType, editedMedia.payload)

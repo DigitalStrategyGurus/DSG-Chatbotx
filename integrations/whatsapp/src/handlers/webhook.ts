@@ -1237,6 +1237,47 @@ const dispatchWebhookResult = async (
     | { type: "status"; data: OnStatusArgs }
     | null,
 ): Promise<void> => {
+  // DSG forkpatch 8: these are marks on an original, never new messages.
+  if (result?.type === "message") {
+    const raw = result.data.message as unknown as Record<string, unknown>
+    if (raw.type === "revoke" || raw.type === "edit") {
+      const kind = raw.type
+      const mark = raw[kind] as
+        | {
+            original_message_id?: string
+            message?: { text?: { body?: string } }
+          }
+        | undefined
+      const contactSourceId =
+        asString(result.data.from) ??
+        extractWhatsappUserIdentity(result.data.raw).sourceUserId
+      if (mark?.original_message_id && contactSourceId) {
+        await queue?.add(
+          "whatsappMessageMark",
+          {
+            type: "whatsappMessageMark",
+            data: {
+              integrationType: "whatsapp",
+              integrationIdentifier: result.data.phoneID,
+              contactSourceId,
+              sourceId: mark.original_message_id,
+              eventId: raw.id,
+              kind,
+              timestamp: raw.timestamp,
+              ...(kind === "edit"
+                ? { text: mark.message?.text?.body ?? null }
+                : {}),
+            },
+          },
+          {
+            jobId: `wa-mark-${toBullMqSafeIdSegment(result.data.phoneID)}-${toBullMqSafeIdSegment(String(raw.id))}`,
+            ...REDELIVERABLE_JOB_OPTIONS,
+          },
+        )
+      }
+      return
+    }
+  }
   const reaction =
     result?.type === "message"
       ? readWhatsappReaction(result.data.message)
@@ -1295,6 +1336,7 @@ const dispatchWebhookResult = async (
     const statusData = result.data
 
     if (
+      statusData.status === "sent" ||
       statusData.status === "delivered" ||
       statusData.status === "failed" ||
       statusData.status === "read"

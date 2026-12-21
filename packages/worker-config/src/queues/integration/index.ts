@@ -34,6 +34,7 @@ export * from "./coexist-job-ids"
 export * from "./contact-scan-job-ids"
 
 export const IntegrationJobAction = {
+  whatsappMessageMark: "whatsappMessageMark",
   sendFlow: "sendFlow",
   resumeHeavyStep: "resumeHeavyStep",
   sendSequenceFlow: "sendSequenceFlow",
@@ -1233,7 +1234,23 @@ export type IntegrationJobAiHandoverTakeBack = {
   }
 }
 
+/** DSG forkpatch 8: edits/revokes never enter incomingMessage. */
+export type IntegrationJobWhatsappMessageMark = {
+  type: "whatsappMessageMark"
+  data: {
+    integrationType: "whatsapp"
+    integrationIdentifier: string
+    contactSourceId: string
+    sourceId: string
+    eventId: string
+    kind: "edit" | "revoke"
+    timestamp?: string | number
+    text?: string | null
+  }
+}
+
 export type IntegrationJobData =
+  | IntegrationJobWhatsappMessageMark
   | IntegrationJobReceiveMessage
   | IntegrationJobReceiveComment
   | IntegrationJobUpdateIncomingComment

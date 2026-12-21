@@ -4,6 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 // Hoist mock function references so they are available inside vi.mock factories
 // ---------------------------------------------------------------------------
 
+const { mockEnqueueEchoes } = vi.hoisted(() => ({
+  mockEnqueueEchoes: vi.fn().mockResolvedValue(undefined),
+}))
+vi.mock("../src/events/message/handlers/forward-coexist-echoes", () => ({
+  enqueueCoexistEchoes: mockEnqueueEchoes,
+}))
+
 const {
   mockClaimRun,
   mockFindLiveRun,
@@ -291,6 +298,32 @@ describe("coexistWhatsappFlush", () => {
     mockBulkImport.mockResolvedValue(emptyBulkResult())
     mockQueueAdd.mockResolvedValue(undefined)
     mockLowQueueAddBulk.mockResolvedValue(undefined)
+  })
+
+  it("forkpatch 8 enqueues committed echo ids even when the contact was created by the import", async () => {
+    setIntegration(fakeIntegration)
+    mockFindInboxById.mockResolvedValue(fakeInbox)
+    wireSelect(defaultRunRow(), [
+      makeEchoRow("new-contact-echo", "contact_fake"),
+    ])
+    mockBulkImport.mockResolvedValueOnce(
+      emptyBulkResult({
+        importedContacts: 1,
+        importedMessages: 1,
+        insertedEchoes: [
+          { id: "100", createdAt: new Date("2026-01-01T00:00:00Z") },
+        ],
+      }),
+    )
+    await coexistWhatsappFlush({ runId, phoneNumberId })
+    expect(mockEnqueueEchoes).toHaveBeenCalledWith({
+      workspaceId: fakeIntegration.workspaceId,
+      inboxId: fakeIntegration.inboxId,
+      echoes: [{ id: "100", createdAt: new Date("2026-01-01T00:00:00Z") }],
+    })
+    expect(mockBulkImport.mock.invocationCallOrder[0]).toBeLessThan(
+      mockEnqueueEchoes.mock.invocationCallOrder[0] ?? 0,
+    )
   })
 
   it("is a no-op when integration is not found", async () => {

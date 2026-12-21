@@ -223,6 +223,18 @@ export interface DistributedLock {
   }): Promise<T>
 }
 
+export type MessageMarkInput = {
+  workspaceId: string
+  contactInboxId: string
+  messageId: string
+  createdAt: Date
+  kind: "edit" | "revoke"
+  by: "contact" | "business"
+  at: string
+  eventId: string
+  text?: string | null
+}
+
 export interface IMessageRepository {
   bulkCreate(
     messages: CreateMessageInput[],
@@ -356,6 +368,11 @@ export interface IMessageRepository {
   listIncomingTextsByContactInbox(
     params: ListIncomingTextsByContactInboxParams,
   ): Promise<string[]>
+  markOriginalMessage(input: MessageMarkInput): Promise<{
+    id: string
+    text: string | null
+    contentAttributes: Record<string, unknown> | null
+  } | null>
 
   /**
    * Atomically merges `overlay` into `contentAttributes` via a DB-side `jsonb ||`
