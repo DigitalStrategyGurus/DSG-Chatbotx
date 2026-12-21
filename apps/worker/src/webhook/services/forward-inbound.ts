@@ -7,9 +7,14 @@
  * Logs carry ids and status codes only: never message text, phone numbers or
  * the secret.
  */
+
+import { createHash } from "node:crypto"
 import { contactInboxService, messageService } from "@chatbotx.io/business"
 import { signApiPayload } from "@chatbotx.io/integration-api/lib/signature"
-import type { WebhookJobForwardInbound } from "@chatbotx.io/worker-config"
+import type {
+  WebhookJobForwardInbound,
+  WebhookJobForwardMessageEvent,
+} from "@chatbotx.io/worker-config"
 import { UnrecoverableError } from "bullmq"
 import {
   getInboundForwardConfig,
@@ -19,7 +24,30 @@ import { logger } from "../../lib/logger"
 
 const FORWARD_TIMEOUT_MS = 10_000
 
-type ForwardData = WebhookJobForwardInbound["data"]
+export type ForwardData =
+  | WebhookJobForwardInbound["data"]
+  | WebhookJobForwardMessageEvent["data"]
+
+export const messageEventDeliveryId = (data: ForwardData): string => {
+  if (!("event" in data)) {
+    return data.messageId
+  }
+  if (data.event === "message_revoked") {
+    return `${data.messageId}:revoked`
+  }
+  if (data.event === "message_status") {
+    return `${data.messageId}:status:${data.status}`
+  }
+  const prefix = `${data.messageId}:edited:`
+  const raw = prefix + data.eventId
+  return raw.length <= 100
+    ? raw
+    : prefix +
+        createHash("sha256")
+          .update(data.eventId)
+          .digest("hex")
+          .slice(0, 100 - prefix.length)
+}
 
 export type InboundForwardDeps = {
   loadMessage: typeof messageService.findByIdWithUrls
@@ -63,16 +91,24 @@ export async function forwardInboundMessage(
       id: data.messageId,
       createdAt: new Date(data.messageCreatedAt),
     })
-  } catch (err) {
+  } catch {
     logger.warn(
-      { err, ...logContext },
+      logContext,
       "[inbound-forward] message not loadable; not forwarded",
     )
     return "skipped"
   }
 
   // Comments on posts belong to Amplify, not Unibox; only direct messages.
-  if (message.type !== "message" || message.messageType !== "incoming") {
+  if (
+    message.type !== "message" ||
+    (!("event" in data) &&
+      message.messageType !== "incoming" &&
+      !(
+        message.messageType === "outgoing" &&
+        message.contentAttributes?.coexistEcho === true
+      ))
+  ) {
     return "skipped"
   }
 
@@ -85,7 +121,7 @@ export async function forwardInboundMessage(
     return "skipped"
   }
 
-  const envelope = {
+  const envelope: Record<string, unknown> = {
     event: "message_created",
     timestamp: deps.now().toISOString(),
     workspaceId: data.workspaceId,
@@ -105,6 +141,29 @@ export async function forwardInboundMessage(
     },
   }
 
+  if ("event" in data) {
+    envelope.event = data.event
+    envelope.message = { id: message.id, sourceId: message.sourceId }
+    if (data.event === "message_revoked") {
+      envelope.revoke = { by: data.by, at: data.at }
+    }
+    if (data.event === "message_edited") {
+      envelope.message = {
+        id: message.id,
+        sourceId: message.sourceId,
+        text: data.text,
+        contentAttributes: data.contentAttributes,
+      }
+      envelope.edit = { by: data.by, at: data.at }
+    }
+    if (data.event === "message_status") {
+      envelope.status = data.status
+      envelope.statusAt = data.statusAt
+      if (data.status === "failed" && data.error) {
+        envelope.error = { code: data.error.code }
+      }
+    }
+  }
   const rawBody = JSON.stringify(envelope)
   const timestamp = Math.floor(deps.now().getTime() / 1000).toString()
   const signature = await signApiPayload(config.secret, timestamp, rawBody)
@@ -119,15 +178,12 @@ export async function forwardInboundMessage(
         "X-ChatbotX-Signature": `sha256=${signature}`,
         "X-ChatbotX-Timestamp": timestamp,
         // Stable per message so Unibox can drop a redelivery.
-        "X-ChatbotX-Delivery": message.id,
+        "X-ChatbotX-Delivery": messageEventDeliveryId(data),
       },
       signal: AbortSignal.timeout(FORWARD_TIMEOUT_MS),
     })
   } catch (err) {
-    logger.warn(
-      { err, ...logContext },
-      "[inbound-forward] request failed; will retry",
-    )
+    logger.warn(logContext, "[inbound-forward] request failed; will retry")
     throw err
   }
 

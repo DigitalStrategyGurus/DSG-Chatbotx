@@ -19,6 +19,7 @@ export type {
   IMessageRepository,
   ListIncomingTextsByContactInboxParams,
   ListMessagesQuery,
+  MessageMarkInput,
   MessageSourceRow,
   MessageTextWithFileTypes,
   MessageWithAttachments,

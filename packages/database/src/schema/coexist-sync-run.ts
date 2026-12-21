@@ -103,6 +103,11 @@ export type PendingCoexistAttachment = {
 }
 
 type PendingCoexistPatchBase = {
+  /** DSG forkpatch 8: echo provenance survives the pending-patch buffer. */
+  by?: "contact" | "business"
+  at?: string
+  eventId?: string
+  forward?: boolean
   /** Customer wa_id (or BSUID fallback) the patched message belongs to. */
   contactWaId: string
   /** wamid of the message being patched. */

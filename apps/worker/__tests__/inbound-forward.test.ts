@@ -14,6 +14,7 @@ vi.mock("@chatbotx.io/worker-config", () => ({
   WebhookJobAction: {
     evaluateWebhooks: "evaluateWebhooks",
     forwardInbound: "forwardInbound",
+    forwardMessageEvent: "forwardMessageEvent",
   },
   webhookQueue: { addBulk: mocks.addBulk },
 }))
@@ -268,6 +269,109 @@ describe("forwardInboundMessage (job)", () => {
     })
   })
 
+  test("forwards outgoing echoes but skips other outgoing messages", async () => {
+    for (const echo of [true, false]) {
+      const { deps, fetchImpl } = makeDeps(undefined, {
+        ...storedMessage,
+        messageType: "outgoing",
+        contentAttributes: echo ? { coexistEcho: true } : {},
+      })
+      expect(
+        await forwardInboundMessage(jobData, enabledConfig, deps as any),
+      ).toBe(echo ? "sent" : "skipped")
+      expect(fetchImpl).toHaveBeenCalledTimes(echo ? 1 : 0)
+      if (echo) {
+        expect(
+          JSON.parse((fetchImpl.mock.calls[0] as any)[1].body).message,
+        ).toMatchObject({
+          messageType: "outgoing",
+          contentAttributes: { coexistEcho: true },
+        })
+      }
+    }
+  })
+
+  test.each([
+    { event: "message_revoked", by: "contact", at: "2026-11-14T10:15:01.000Z" },
+    {
+      event: "message_edited",
+      by: "business",
+      at: "2026-11-14T10:15:01.000Z",
+      eventId: "wamid.edit",
+      text: "fixture-v2",
+      contentAttributes: { edited: true },
+    },
+    ...["sent", "delivered", "read", "failed"].map((status) => ({
+      event: "message_status",
+      status,
+      statusAt: "2026-11-14T10:15:01.000Z",
+      error: { code: 123 },
+    })),
+  ])("signs $event $status with its delivery id", async (event) => {
+    const { deps, fetchImpl } = makeDeps(undefined, {
+      ...storedMessage,
+      messageType: "outgoing",
+    })
+    await forwardInboundMessage(
+      { ...jobData, ...event } as any,
+      enabledConfig,
+      deps as any,
+    )
+    const init = (fetchImpl.mock.calls[0] as any)[1]
+    const body = JSON.parse(init.body)
+    expect(body.event).toBe(event.event)
+    expect(body.message.id).toBe(jobData.messageId)
+    let delivery: string
+    if (event.event === "message_revoked") {
+      delivery = "msg_1:revoked"
+    } else if (event.event === "message_edited") {
+      delivery = "msg_1:edited:wamid.edit"
+    } else {
+      delivery = `msg_1:status:${event.status}`
+    }
+    expect(init.headers["X-ChatbotX-Delivery"]).toBe(delivery)
+    expect(
+      await verifyApiSignature(
+        SECRET,
+        init.headers["X-ChatbotX-Timestamp"],
+        init.body,
+        init.headers["X-ChatbotX-Signature"].replace("sha256=", ""),
+      ),
+    ).toBe(true)
+    if (event.event === "message_status") {
+      expect(body.status).toBe(event.status)
+      expect(body.statusAt).toBe(event.statusAt)
+      expect(body.error).toEqual(
+        event.status === "failed" ? { code: 123 } : undefined,
+      )
+      expect(body.message).toEqual({ id: "msg_1", sourceId: "wamid.1" })
+    } else if (event.event === "message_revoked") {
+      expect(body.revoke).toEqual({ by: "contact", at: event.at })
+    } else {
+      expect(body.message.text).toBe("fixture-v2")
+    }
+  })
+
+  test("long Meta edit ids keep delivery headers below 100 characters", async () => {
+    const { deps, fetchImpl } = makeDeps()
+    await forwardInboundMessage(
+      {
+        ...jobData,
+        event: "message_edited",
+        eventId: "w".repeat(200),
+        by: "business",
+        at: jobData.messageCreatedAt,
+        text: "fixture",
+        contentAttributes: {},
+      },
+      enabledConfig,
+      deps as any,
+    )
+    expect(
+      (fetchImpl.mock.calls[0] as any)[1].headers["X-ChatbotX-Delivery"].length,
+    ).toBeLessThanOrEqual(100)
+  })
+
   test("never logs message text or phone numbers", async () => {
     const { deps } = makeDeps()
     await forwardInboundMessage(jobData, enabledConfig, deps as any)
@@ -319,5 +423,87 @@ describe("forwardInboundMessage (job)", () => {
     await expect(
       forwardInboundMessage(jobData, enabledConfig, deps as any),
     ).rejects.toMatchObject({ name: "UnrecoverableError" })
+  })
+})
+
+describe("forkpatch 8 enqueue gates", () => {
+  test("echo jobs reuse inbound dedup and retry options", async () => {
+    const { enqueueCoexistEchoes } = await import(
+      "../src/events/message/handlers/forward-coexist-echoes"
+    )
+    await enqueueCoexistEchoes(
+      {
+        workspaceId: "ws_1",
+        inboxId: "inb_1",
+        echoes: [{ id: "msg_1", createdAt: new Date("2026-11-14T10:15:01Z") }],
+      },
+      enabledConfig,
+    )
+    expect(mocks.addBulk.mock.calls[0]?.[0][0]).toMatchObject({
+      name: "forwardInbound",
+      opts: { jobId: inboundForwardJobId("msg_1"), attempts: 5 },
+    })
+  })
+  test("statuses dedup by message and status; edits by event id", async () => {
+    const { enqueueMessageEvent } = await import(
+      "../src/events/message/handlers/forward-message-event"
+    )
+    for (const status of ["sent", "delivered", "read", "failed"] as const) {
+      await enqueueMessageEvent(
+        {
+          event: "message_status",
+          workspaceId: "ws_1",
+          inboxId: "inb_1",
+          channel: "whatsapp",
+          messageId: "msg_1",
+          messageCreatedAt: "2026-11-14T10:15:01Z",
+          status,
+          statusAt: "2026-11-14T10:15:01Z",
+        },
+        enabledConfig,
+      )
+    }
+    const ids = mocks.addBulk.mock.calls.map(([jobs]) => jobs[0].opts.jobId)
+    expect(new Set(ids).size).toBe(4)
+    expect(ids[0]).toBe("chatbotx-event-msg_1-sent")
+  })
+  test("disabled or disallowed config enqueues no echoes or events", async () => {
+    const { enqueueMessageEvent } = await import(
+      "../src/events/message/handlers/forward-message-event"
+    )
+    const { enqueueCoexistEchoes } = await import(
+      "../src/events/message/handlers/forward-coexist-echoes"
+    )
+    for (const config of [
+      resolveInboundForwardConfig({}),
+      resolveInboundForwardConfig({
+        url: URL_,
+        secret: SECRET,
+        channels: "instagram",
+      }),
+    ]) {
+      await enqueueCoexistEchoes(
+        {
+          workspaceId: "ws_1",
+          inboxId: "inb_1",
+          echoes: [{ id: "msg_1", createdAt: new Date() }],
+        },
+        config,
+      )
+      await enqueueMessageEvent(
+        {
+          event: "message_revoked",
+          by: "business",
+          at: "2026-11-14T10:15:01Z",
+          workspaceId: "ws_1",
+          inboxId: "inb_1",
+          channel: "whatsapp",
+          messageId: "msg_1",
+          messageCreatedAt: "2026-11-14T10:15:01Z",
+        },
+        config,
+      )
+    }
+    expect(mocks.addBulk).not.toHaveBeenCalled()
   })
 })

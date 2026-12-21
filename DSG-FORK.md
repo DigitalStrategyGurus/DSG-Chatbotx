@@ -19,6 +19,7 @@ met prefix `forkpatch(<n>):` op een branch `dsg/v<upstream-versie>`.
 | 5b | Tokenherstel voor bestaande workspace (Unibox) | dsg.2 |
 | 6 | WhatsApp koppelen namens de eigenaar: code inwisselen en nummer koppelen (S27) | dsg.4 |
 | 7 | Inkomende kanaalberichten doorsturen naar Unibox (S20) | dsg.3 |
+| 8 | Coexistence-echo’s, wissen/bewerken als markering en berichtstatus naar Unibox | dsg.5 |
 
 ## Forkpatch 5: provisioning-API
 
@@ -134,6 +135,98 @@ Aanvulling op fork-only patch 5: `packages/business/src/provisioning/service.ts`
 `packages/business/__tests__/provisioning-token-service.test.ts` en
 `apps/builder/__tests__/internal-provisioning-tokens-route.test.ts`.
 Bestaande upstream-regels zijn niet gewijzigd of verwijderd.
+
+## Forkpatch 8: echo's, wissen/bewerken als markering, status per bericht naar Unibox
+
+Uitbreiding op forkpatch 7, via dezelfde webhook-queue, URL, secret, kanaalfilter,
+ondertekening, headers, 10 s timeout en retryregels. Geen nieuwe env-variabelen,
+tabel, queue of migratie. Dit zijn provider-webhookpaden; de publieke
+API/CLI/MCP-surface verandert niet.
+
+- **Coexistence-echo's** (`smb_message_echoes` / `message_echoes`) krijgen
+  `contentAttributes.coexistEcho = true`. Alleen door `bulkCreate` daadwerkelijk
+  ingevoegde echo-rijen leveren id + createdAt op; conflicten bij herlevering niet.
+  Na de import zet de flush `forwardInbound` klaar, ook voor een nieuw contact en
+  gesprek, met `inboundForwardJobId` en `INBOUND_FORWARD_JOB_OPTIONS` van patch 7.
+  Envelope blijft `message_created`, met `messageType: "outgoing"` en de echo-markering.
+  Gewone uitgaande berichten en historische threads gaan niet mee. Er wordt geen
+  `message:received` geëmitteerd, dus geen mac-tracking/active-hourly/ads-listeners.
+- **Wissen is markeren.** Live `messages[].type = revoke|edit` gaat vóór
+  `incomingMessage` naar de afzonderlijke `whatsappMessageMark`-job. Geen nieuwe
+  `Received revoke`/`Received edit`-rij; lookup op de oorspronkelijke wamid binnen
+  de contact-inbox van deze integratie. Onbekend origineel: alleen ids loggen en klaar.
+  Echo-revokes/edits gaan naar dezelfde patchlijsten, met actor `business`.
+  History-patches gebruiken dezelfde markering maar mogen niet doorsturen.
+- **Gedeelde markering** via `markOriginalMessage` in business en een atomaire,
+  gescopeerde repository-UPDATE. Revoke behoudt tekst en bijlagen, schrijft
+  `revoked`, `revokedBy` en `revokedAt` (ISO); `deletedAt` blijft onaangeraakt.
+  Edit bewaart de vorige tekst in `editHistory: [{text, editedAt}]`, schrijft de
+  nieuwe tekst en `edited`/`editedBy`. `coexistEditIds` voorkomt dubbel toevoegen
+  bij retry/herlevering. Echo-provenance (actor, tijd, event-id, forward-vlag)
+  blijft bewaard wanneer een patch op het origineel moet wachten.
+- **Mark-envelopes:** `message_revoked` bevat `message{id,sourceId}` en
+  `revoke{by,at}`; delivery-id `<message.id>:revoked`. `message_edited` bevat
+  `message{id,sourceId,text,contentAttributes}` en `edit{by,at}`; delivery-id
+  `<message.id>:edited:<edit wamid>`. Een lange edit-wamid wordt vervangen door
+  een deterministische SHA-256-prefix zodat de header maximaal 100 tekens heeft.
+  De edit-job bewaart de teruggegeven tekst/attributen als snapshot.
+- **Status per bericht:** ook `sent` wordt gequeued. Na resolutie van de wamid
+  volgt `message_status`, met `message{id,sourceId}`, `status` en `statusAt` uit
+  Meta's timestamp. Alleen bij `failed`: `error{code}`, nooit fouttekst.
+  Delivery-id `<message.id>:status:<status>`; jobId per bericht + status.
+  Onbekende wamid: geen forward. `sent` keert terug vóór read/delivered/failed
+  side effects; de bestaande verwerking van die drie statussen blijft staan.
+- Alle envelopes houden de gemeenschappelijke velden van patch 7. Config wordt
+  bij enqueue én aflevering gecontroleerd. HTTP 5xx/408/429 en netwerkfouten
+  worden herhaald; overige 4xx zijn `UnrecoverableError`. Logs bevatten alleen
+  ids, statuscodes en aantallen. Voltooide jobs blijven zoals in patch 7 24 uur
+  beschikbaar voor queue-deduplicatie; Unibox dedupliceert op delivery-id.
+- Gerichte Vitest-tests dekken Meta-payloads, nieuw contact, conflict/herlevering,
+  history-uitsluiting, gedeelde marks, edit-history-SQL, sent zonder side effects,
+  config-gates en `verifyApiSignature` op de envelopes. Geen live Meta/Unibox-
+  aflevering of echte shard-database in deze tests. De echo-import en Redis-enqueue
+  zijn afzonderlijke commits: een crash ertussen is zonder transactionele outbox
+  niet atomair herstelbaar; herimport stuurt bestaande echo-rijen bewust niet opnieuw.
+
+Geraakte upstream-bestanden:
+
+| Bestand | Regels |
+|---|---|
+| `apps/worker/__tests__/bulk-historical-import.test.ts` | +1 / -0 |
+| `apps/worker/__tests__/bulk-import-messages.test.ts` | +35 / -0 |
+| `apps/worker/__tests__/coexist-whatsapp-flush-bsuid.test.ts` | +12 / -1 |
+| `apps/worker/__tests__/coexist-whatsapp-flush.test.ts` | +33 / -0 |
+| `apps/worker/__tests__/coexist-whatsapp-pending-patches.test.ts` | +16 / -13 |
+| `apps/worker/__tests__/read-receipts.test.ts` | +61 / -0 |
+| `apps/worker/src/integration/handlers/coexist/bulk-historical-import.ts` | +26 / -0 |
+| `apps/worker/src/integration/handlers/coexist/whatsapp-flush-patches.ts` | +61 / -49 |
+| `apps/worker/src/integration/handlers/coexist/whatsapp-flush.ts` | +7 / -0 |
+| `apps/worker/src/integration/handlers/coexist/whatsapp-history-payload.ts` | +70 / -1 |
+| `apps/worker/src/integration/handlers/message-status.ts` | +28 / -0 |
+| `apps/worker/src/integration/worker.ts` | +5 / -0 |
+| `apps/worker/src/webhook/worker.ts` | +1 / -0 |
+| `integrations/whatsapp/__tests__/system-message-webhook.test.ts` | +80 / -0 |
+| `integrations/whatsapp/src/handlers/webhook.ts` | +42 / -0 |
+| `packages/business/package.json` | +1 / -0 |
+| `packages/database/src/repositories/message/index.ts` | +1 / -0 |
+| `packages/database/src/repositories/message/message-repository.ts` | +17 / -0 |
+| `packages/database/src/schema/coexist-sync-run.ts` | +5 / -0 |
+| `packages/database/src/sharding/message/repository/sharded-message-repository.ts` | +42 / -0 |
+| `packages/worker-config/src/queues/integration/index.ts` | +17 / -0 |
+| `packages/worker-config/src/queues/webhook/index.ts` | +27 / -1 |
+
+Aangepaste fork-only bestanden uit patch 7:
+`apps/worker/src/webhook/services/forward-inbound.ts` en
+`apps/worker/__tests__/inbound-forward.test.ts`.
+
+Nieuwe fork-only bestanden:
+`apps/worker/src/events/message/handlers/forward-coexist-echoes.ts`,
+`apps/worker/src/events/message/handlers/forward-message-event.ts`,
+`apps/worker/src/integration/handlers/whatsapp-message-mark.ts`,
+`apps/worker/src/integration/handlers/whatsapp-apply-mark.ts`,
+`packages/business/src/message/mark-original.ts`,
+`packages/database/src/sharding/message/repository/message-mark.ts` en
+`apps/worker/__tests__/whatsapp-forkpatch8-marks.test.ts`.
 
 ## Forkpatch 7: inkomende berichten naar Unibox
 

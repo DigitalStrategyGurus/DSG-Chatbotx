@@ -12,6 +12,7 @@ export const WebhookJobAction = {
   evaluateWebhooks: "evaluateWebhooks",
   // DSG forkpatch 7: forward an inbound channel message to Unibox.
   forwardInbound: "forwardInbound",
+  forwardMessageEvent: "forwardMessageEvent",
 } as const
 
 export type WebhookJobEvaluate = {
@@ -40,7 +41,32 @@ export type WebhookJobForwardInbound = {
   }
 }
 
-export type WebhookJobData = WebhookJobEvaluate | WebhookJobForwardInbound
+export type ForwardMessageEvent =
+  | { event: "message_revoked"; by: "contact" | "business"; at: string }
+  | {
+      event: "message_edited"
+      by: "contact" | "business"
+      at: string
+      eventId: string
+      text: string | null
+      contentAttributes: Record<string, unknown> | null
+    }
+  | {
+      event: "message_status"
+      status: "sent" | "delivered" | "read" | "failed"
+      statusAt: string
+      error?: { code: string | number }
+    }
+
+export type WebhookJobForwardMessageEvent = {
+  type: "forwardMessageEvent"
+  data: WebhookJobForwardInbound["data"] & ForwardMessageEvent
+}
+
+export type WebhookJobData =
+  | WebhookJobEvaluate
+  | WebhookJobForwardInbound
+  | WebhookJobForwardMessageEvent
 
 export const webhookQueue = isNoRedisEnv()
   ? fakeQueue

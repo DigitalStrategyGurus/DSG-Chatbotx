@@ -15,6 +15,7 @@ import {
   type IntegrationJobCoexistWhatsappFlush,
   integrationQueue,
 } from "@chatbotx.io/worker-config"
+import { enqueueCoexistEchoes } from "../../../events/message/handlers/forward-coexist-echoes"
 import { logger } from "../../../lib/logger"
 import { bulkImportHistorical } from "./bulk-historical-import"
 import { enqueueAttachmentDownloadJobs } from "./enqueue-attachment-downloads"
@@ -211,6 +212,12 @@ const importAndPatch = async (
   stagedRows: WhatsappCoexistStagingModel[],
 ): Promise<void> => {
   const batchResult = await importBatch(context, state, reduced, stagedRows)
+  // Inserts are committed, including newly created contact/conversation triples.
+  await enqueueCoexistEchoes({
+    workspaceId: context.integration.workspaceId,
+    inboxId: context.integration.inboxId,
+    echoes: batchResult.insertedEchoes ?? [],
+  })
   const patchAttachmentIds = await applyBatchPatches(context, state, reduced)
   // Best-effort: a failed enqueue leaves the bytes pending and recoverable, so
   // it must never fail the flush chunk.

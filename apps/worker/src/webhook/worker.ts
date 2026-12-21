@@ -34,6 +34,7 @@ function startWebhookWorker() {
               await webhookMatcher.findAndExecuteWebhooks(job.data.data)
               return
             }
+            case WebhookJobAction.forwardMessageEvent:
             case WebhookJobAction.forwardInbound: {
               await forwardInboundMessage(job.data.data)
               return

@@ -93,6 +93,7 @@ import { recordWhatsappCallPermissionReply } from "./handlers/whatsapp-call-perm
 import { handleWhatsappCallRecordingReady } from "./handlers/whatsapp-call-recording"
 import { handleWhatsappCallTranscribe } from "./handlers/whatsapp-call-transcribe"
 import { handleWhatsappIdentityChange } from "./handlers/whatsapp-identity-change"
+import { handleWhatsappMessageMark } from "./handlers/whatsapp-message-mark"
 import {
   finalizeExhaustedHandleConnect,
   handleWhatsappVoipSignalingJob,
@@ -383,6 +384,10 @@ function startIntegrationWorker() {
             }
             case IntegrationJobAction.deleteIncomingMessage: {
               await deleteIncomingMessage(job.data.data)
+              return
+            }
+            case IntegrationJobAction.whatsappMessageMark: {
+              await handleWhatsappMessageMark(job.data.data)
               return
             }
             case IntegrationJobAction.messageReaction: {

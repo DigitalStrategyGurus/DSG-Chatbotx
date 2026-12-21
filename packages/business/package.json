@@ -16,6 +16,7 @@
     "./google-ads/stat-buckets": "./src/google-ads/stat-buckets.ts",
     "./contact-custom-field": "./src/contact-custom-field/index.ts",
     "./contact-custom-field-value": "./src/contact-custom-field/value-service.ts",
+    "./message/mark-original": "./src/message/mark-original.ts",
     "./contact-inbox": "./src/contact-inbox/index.ts",
     "./contact-inbox/identity-rotation": "./src/contact-inbox/identity-rotation.ts",
     "./contact/permission-scope": "./src/contact/permission-scope.ts",

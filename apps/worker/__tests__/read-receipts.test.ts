@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest"
 
 const {
+  mockEnqueueMessageEvent,
   mockBuildContext,
   mockCreateMessageRepository,
   mockEmit,
@@ -11,6 +12,7 @@ const {
   mockMarkReadByContact,
   mockRunChannelHandler,
 } = vi.hoisted(() => ({
+  mockEnqueueMessageEvent: vi.fn().mockResolvedValue(undefined),
   mockBuildContext: vi.fn().mockResolvedValue({ workspaceId: "ws-1" }),
   mockCreateMessageRepository: vi.fn().mockResolvedValue({
     findBySourceId: vi.fn().mockResolvedValue(null),
@@ -22,6 +24,10 @@ const {
   mockLoggerWarn: vi.fn(),
   mockMarkReadByContact: vi.fn().mockResolvedValue(undefined),
   mockRunChannelHandler: vi.fn(),
+}))
+
+vi.mock("../src/events/message/handlers/forward-message-event", () => ({
+  enqueueMessageEvent: mockEnqueueMessageEvent,
 }))
 
 vi.mock("@chatbotx.io/business", () => ({
@@ -305,6 +311,61 @@ describe("read receipt timestamp handling", () => {
       "message:seen",
       expect.objectContaining({ occurredAt: seenAt }),
     )
+  })
+
+  test.each([
+    "sent",
+    "delivered",
+    "read",
+    "failed",
+  ])("forwards resolved %s status per message", async (status) => {
+    mockCreateMessageRepository.mockResolvedValueOnce({
+      findBySourceId: vi.fn().mockResolvedValue({
+        id: "msg-1",
+        conversationId: "conv-1",
+        createdAt: new Date("2026-01-01T00:00:00Z"),
+        contentAttributes: {},
+      }),
+    })
+    await handleMessageStatus({
+      integrationType: "whatsapp",
+      integrationIdentifier: "phone-number-1",
+      payload: {
+        messageId: "wamid.fixture",
+        status,
+        timestamp: "1700000000",
+        error: { code: 123, message: "fixture-error" },
+      },
+    })
+    expect(mockEnqueueMessageEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "message_status",
+        messageId: "msg-1",
+        status,
+        statusAt: "2023-11-14T22:13:20.000Z",
+      }),
+    )
+    const data = mockEnqueueMessageEvent.mock.calls[0]?.[0]
+    expect(data.error).toEqual(status === "failed" ? { code: 123 } : undefined)
+    if (status === "sent") {
+      expect(mockEmit).not.toHaveBeenCalled()
+      expect(mockMarkReadByContact).not.toHaveBeenCalled()
+    }
+  })
+
+  test("unresolved sent status has no forward or side effects", async () => {
+    await handleMessageStatus({
+      integrationType: "whatsapp",
+      integrationIdentifier: "phone-number-1",
+      payload: {
+        messageId: "wamid.missing",
+        status: "sent",
+        timestamp: "1700000000",
+      },
+    })
+    expect(mockEnqueueMessageEvent).not.toHaveBeenCalled()
+    expect(mockEmit).not.toHaveBeenCalled()
+    expect(mockMarkReadByContact).not.toHaveBeenCalled()
   })
 
   test("messageStatus read writes conversation, contact inbox, and event with the same WhatsApp seconds timestamp", async () => {

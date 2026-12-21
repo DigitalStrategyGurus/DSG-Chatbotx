@@ -45,6 +45,7 @@ import type {
   IMessageRepository,
   ListIncomingTextsByContactInboxParams,
   ListMessagesQuery,
+  MessageMarkInput,
   MessageSourceRow,
   MessageTextWithFileTypes,
   MessageWithAttachments,
@@ -64,6 +65,7 @@ import type { MessageShardDatabaseClient } from "../client"
 import type { MessageShardConnectionManager } from "../connection-manager"
 import type { MessageShardTimeRangeInfo } from "../registry"
 import { attachmentModel, messageModel } from "../shard-schema"
+import { messageMarkValues } from "./message-mark"
 import {
   withCreatedAt,
   withPrimaryKeyCollisionRecovery,
@@ -695,6 +697,46 @@ export class ShardedMessageRepository implements IMessageRepository {
           { err: error, shardId: shardInfo.shard.id },
           "Shard update failed in mergeContentAttributesBySourceId",
         )
+      }
+    }
+    return null
+  }
+
+  async markOriginalMessage(input: MessageMarkInput) {
+    const ranges = await this.getShardsForRange(
+      input.createdAt,
+      input.createdAt,
+    )
+    const writeShard = await this.shardManager.getWriteShardInfo(
+      input.workspaceId,
+    )
+    const shards = this.mergeWriteShard(ranges, writeShard)
+    for (const shard of shards) {
+      const row = await withShardRetry(async () => {
+        const client = await this.shardManager.getShardClient(shard.shard)
+        const [updated] = await client
+          .update(messageModel)
+          .set({
+            ...messageMarkValues(input),
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(messageModel.workspaceId, input.workspaceId),
+              eq(messageModel.contactInboxId, input.contactInboxId),
+              eq(messageModel.id, input.messageId),
+              matchesCreatedAt(messageModel.createdAt, input.createdAt),
+            ),
+          )
+          .returning({
+            id: messageModel.id,
+            text: messageModel.text,
+            contentAttributes: messageModel.contentAttributes,
+          })
+        return updated
+      })
+      if (row) {
+        return row
       }
     }
     return null

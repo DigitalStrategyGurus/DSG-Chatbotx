@@ -34,12 +34,14 @@ vi.mock("whatsapp-api-js/middleware/next", () => ({
             value?: {
               metadata?: { phone_number_id?: string }
               messages?: Record<string, unknown>[]
+              statuses?: Record<string, unknown>[]
             }
           }>
         }>
       }
       const value = body.entry?.[0]?.changes?.[0]?.value
       const message = value?.messages?.[0]
+      const status = value?.statuses?.[0]
       queueMicrotask(() => {
         if (message) {
           this.on.message?.({
@@ -48,6 +50,15 @@ vi.mock("whatsapp-api-js/middleware/next", () => ({
             name: undefined,
             message,
             raw: {},
+          })
+          return
+        }
+        if (status) {
+          this.on.status?.({
+            ...status,
+            phoneID: value?.metadata?.phone_number_id,
+            phone: status.recipient_id,
+            raw: body,
           })
           return
         }
@@ -260,4 +271,73 @@ describe("WhatsApp identity-change system webhook", () => {
       "Whatsapp identity change enqueue failed",
     )
   })
+})
+
+describe("forkpatch 8 live marks", () => {
+  test.each([
+    "revoke",
+    "edit",
+  ])("routes %s without creating an incoming message", async (type) => {
+    const { queueAdd } = await handle({
+      messages: [
+        {
+          id: `wamid.${type}`,
+          from: "contact_fake",
+          timestamp: "1700000000",
+          type,
+          [type]: {
+            original_message_id: "wamid.original",
+            ...(type === "edit"
+              ? { message: { type: "text", text: { body: "fixture-v2" } } }
+              : {}),
+          },
+        },
+      ],
+    })
+    expect(queueAdd).toHaveBeenCalledTimes(1)
+    expect(queueAdd.mock.calls[0]?.[0]).toBe("whatsappMessageMark")
+    expect(queueAdd.mock.calls[0]?.[1].data).toMatchObject({
+      kind: type,
+      sourceId: "wamid.original",
+      eventId: `wamid.${type}`,
+    })
+  })
+})
+
+test.each([
+  "sent",
+  "delivered",
+  "read",
+  "failed",
+])("dispatches Meta %s status with stable job id", async (status) => {
+  const value = webhookBody([])
+  const block = value.entry[0]?.changes[0]?.value as Record<string, unknown>
+  block.messages = undefined
+  block.statuses = [
+    {
+      id: "wamid.fixture",
+      recipient_id: "contact_fake",
+      timestamp: "1700000000",
+      status,
+    },
+  ]
+  const body = JSON.stringify(value)
+  const add = vi.fn().mockResolvedValue(undefined)
+  await webhookHandler({
+    config: { clientSecret: CLIENT_SECRET, verifyToken: "fixture" },
+    req: new Request("https://example.test/hook", {
+      method: "POST",
+      headers: { "x-hub-signature-256": sign(body) },
+      body,
+    }),
+    queue: { add },
+  } as never)
+  expect(add).toHaveBeenCalledTimes(1)
+  expect(add.mock.calls[0]?.[0]).toBe("messageStatus")
+  expect(add.mock.calls[0]?.[1].data.payload).toMatchObject({
+    messageId: "wamid.fixture",
+    status,
+    timestamp: "1700000000",
+  })
+  expect(add.mock.calls[0]?.[2].jobId).toContain(status)
 })

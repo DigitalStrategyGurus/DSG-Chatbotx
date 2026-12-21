@@ -10,6 +10,7 @@ import type {
 import { type IncomingAttachment, toKeepOriginal } from "@chatbotx.io/sdk"
 import { createId } from "@chatbotx.io/utils"
 import { logger } from "../../../lib/logger"
+import { applyWhatsappMessageMark } from "../whatsapp-apply-mark"
 
 /**
  * Post-batch patches for the WhatsApp Coexistence flush: the three payload
@@ -34,7 +35,14 @@ export type MediaFollowUp = {
   attachment: IncomingAttachment
 }
 
-export type EditPatch = {
+type MarkProvenance = {
+  by?: "contact" | "business"
+  at?: string
+  eventId?: string
+  forward?: boolean
+}
+
+export type EditPatch = MarkProvenance & {
   sourceId: string
   contactWaId: string
   text: string | null
@@ -43,7 +51,7 @@ export type EditPatch = {
   attachment: IncomingAttachment | null
 }
 
-export type RevokePatch = {
+export type RevokePatch = MarkProvenance & {
   sourceId: string
   contactWaId: string
 }
@@ -66,7 +74,9 @@ export const pendingPatchKey = (patch: {
   kind: PendingCoexistPatch["kind"]
   contactWaId: string
   sourceId: string
-}): string => `${patch.kind}:${patch.contactWaId}:${patch.sourceId}`
+  eventId?: string
+}): string =>
+  `${patch.kind}:${patch.contactWaId}:${patch.sourceId}${patch.eventId ? `:${patch.eventId}` : ""}`
 
 const toPendingAttachment = (
   attachment: IncomingAttachment,
@@ -122,6 +132,10 @@ export const pendingPatchesToBatch = (
       edits.push({
         sourceId: entry.sourceId,
         contactWaId: entry.contactWaId,
+        by: entry.by,
+        at: entry.at,
+        eventId: entry.eventId,
+        forward: entry.forward,
         text: entry.text,
         attachment: entry.attachment
           ? fromPendingAttachment(entry.attachment)
@@ -129,7 +143,14 @@ export const pendingPatchesToBatch = (
       })
       continue
     }
-    revokes.push({ sourceId: entry.sourceId, contactWaId: entry.contactWaId })
+    revokes.push({
+      sourceId: entry.sourceId,
+      contactWaId: entry.contactWaId,
+      by: entry.by,
+      at: entry.at,
+      eventId: entry.eventId,
+      forward: entry.forward,
+    })
   }
   return { mediaFollowUps, edits, revokes }
 }
@@ -214,7 +235,7 @@ export type PostBatchPatchResult = {
 }
 
 /** Uniform view over the three patch families while resolving them. */
-type PatchCandidate = {
+type PatchCandidate = MarkProvenance & {
   kind: PendingCoexistPatch["kind"]
   sourceId: string
   contactWaId: string
@@ -231,6 +252,7 @@ const toCandidates = (input: PostBatchPatchInput): PatchCandidate[] => [
     attachment: patch.attachment,
   })),
   ...input.edits.map((patch) => ({
+    ...patch,
     kind: "edit" as const,
     sourceId: patch.sourceId,
     contactWaId: patch.contactWaId,
@@ -238,6 +260,7 @@ const toCandidates = (input: PostBatchPatchInput): PatchCandidate[] => [
     attachment: patch.attachment,
   })),
   ...input.revokes.map((patch) => ({
+    ...patch,
     kind: "revoke" as const,
     sourceId: patch.sourceId,
     contactWaId: patch.contactWaId,
@@ -256,6 +279,10 @@ const toPending = (
     contactWaId: candidate.contactWaId,
     sourceId: candidate.sourceId,
     stagedAt,
+    by: candidate.by,
+    at: candidate.at,
+    eventId: candidate.eventId,
+    forward: candidate.forward,
   }
   if (candidate.kind === "media" && candidate.attachment) {
     return {
@@ -339,9 +366,6 @@ const loadMessageRows = async (input: {
 
 type PatchPlan = {
   attachmentRows: Parameters<MessageRepository["bulkCreateAttachments"]>[0]
-  patches: Parameters<
-    MessageRepository["bulkPatchContentAttributes"]
-  >[0]["patches"]
   unresolved: PatchCandidate[]
 }
 
@@ -367,36 +391,13 @@ const toAttachmentRow = (
   keepOriginal: toKeepOriginal(candidate.attachment),
 })
 
-/** The contentAttributes overlay an edit/revoke applies; null for media. */
-const toContentPatch = (
-  candidate: PatchCandidate,
-  contactInboxId: string,
-): PatchPlan["patches"][number] | null => {
-  if (candidate.kind === "edit") {
-    return {
-      contactInboxId,
-      sourceId: candidate.sourceId,
-      overlay: { edited: true },
-      text: candidate.text === null ? undefined : candidate.text,
-    }
-  }
-  if (candidate.kind === "revoke") {
-    return {
-      contactInboxId,
-      sourceId: candidate.sourceId,
-      overlay: { revoked: true },
-    }
-  }
-  return null
-}
-
 const planPatches = (input: {
   candidates: PatchCandidate[]
   contactInboxByWaId: Map<string, ContactInboxRow>
   messageByKey: Map<string, MessageRow>
   workspaceId: string
 }): PatchPlan => {
-  const plan: PatchPlan = { attachmentRows: [], patches: [], unresolved: [] }
+  const plan: PatchPlan = { attachmentRows: [], unresolved: [] }
   for (const candidate of input.candidates) {
     const contactInbox = input.contactInboxByWaId.get(candidate.contactWaId)
     const message = contactInbox
@@ -415,10 +416,6 @@ const planPatches = (input: {
         ),
       )
     }
-    const contentPatch = toContentPatch(candidate, contactInbox.id)
-    if (contentPatch) {
-      plan.patches.push(contentPatch)
-    }
   }
   return plan
 }
@@ -426,8 +423,6 @@ const planPatches = (input: {
 const writePatchPlan = async (input: {
   repo: MessageRepository
   plan: PatchPlan
-  workspaceId: string
-  sinceTime: Date
 }): Promise<string[]> => {
   const insertedAttachmentIds: string[] = []
   if (input.plan.attachmentRows.length > 0) {
@@ -438,13 +433,6 @@ const writePatchPlan = async (input: {
       insertedAttachmentIds.push(row.id)
     }
   }
-  if (input.plan.patches.length > 0) {
-    await input.repo.bulkPatchContentAttributes({
-      workspaceId: input.workspaceId,
-      patches: input.plan.patches,
-      sinceTime: input.sinceTime,
-    })
-  }
   return insertedAttachmentIds
 }
 
@@ -454,9 +442,9 @@ const writePatchPlan = async (input: {
  *   - Media follow-ups → INSERT one Attachment row per follow-up, pointing at
  *     the existing Message row. Returned IDs are enqueued for download by the
  *     caller.
- *   - Edits → UPDATE text and merge `edited: true` into contentAttributes.
+ *   - Edits → atomically retain previous text in editHistory and set edited/editedBy.
  *     When the edit carries media, also INSERT a fresh Attachment row.
- *   - Revokes → merge `revoked: true` into contentAttributes (text retained).
+ *   - Revokes → retain content and set revoked/revokedBy/revokedAt.
  *
  * A patch whose ContactInbox or parent Message is not there yet is NOT dropped
  * (that silently lost the media for good, because the staging row carrying it
@@ -502,9 +490,33 @@ export const applyPostBatchPatches = async (
   const insertedAttachmentIds = await writePatchPlan({
     repo,
     plan,
-    workspaceId,
-    sinceTime,
   })
+
+  for (const candidate of candidates) {
+    if (candidate.kind === "media") {
+      continue
+    }
+    const ci = contactInboxByWaId.get(candidate.contactWaId)
+    const message = ci
+      ? messageByKey.get(`${ci.id}:${candidate.sourceId}`)
+      : undefined
+    if (!(ci && message)) {
+      continue
+    }
+    await applyWhatsappMessageMark({
+      workspaceId,
+      inboxId,
+      contactInboxId: ci.id,
+      message,
+      kind: candidate.kind,
+      by: candidate.by ?? "contact",
+      at: candidate.at ?? now,
+      eventId:
+        candidate.eventId ?? `history-${candidate.kind}-${candidate.sourceId}`,
+      text: candidate.text,
+      forward: candidate.forward === true,
+    })
+  }
 
   return { insertedAttachmentIds, unresolved: carryOver(plan.unresolved) }
 }
