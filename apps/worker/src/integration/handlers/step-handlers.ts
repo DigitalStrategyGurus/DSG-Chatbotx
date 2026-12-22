@@ -392,16 +392,24 @@ export async function stepMarkConversationAsRead(
   await sendReadReceipt(props)
 }
 
-/** Best-effort channel "Seen" receipt: never throws, the flow continues. */
-async function sendReadReceipt(
-  props: ExecuteStepProps<MarkConversationAsReadStepSchema>,
-) {
+/**
+ * Best-effort channel "Seen" receipt: never throws, the flow continues.
+ * Exported for the `agentMarkAsRead` integration job (forkpatch 9), which
+ * has no flow contactInbox and passes `null` to use the contact's most
+ * recently active one.
+ */
+export async function sendReadReceipt(props: {
+  conversation: ExecuteStepProps<MarkConversationAsReadStepSchema>["conversation"]
+  contactInbox:
+    | ExecuteStepProps<MarkConversationAsReadStepSchema>["contactInbox"]
+    | null
+}) {
   const { conversation } = props
   let channel: string | undefined
 
   try {
     const contactInbox = await resolveContactInbox(
-      props.contactInbox,
+      props.contactInbox ?? undefined,
       conversation.workspaceId,
       conversation.contactId,
     )

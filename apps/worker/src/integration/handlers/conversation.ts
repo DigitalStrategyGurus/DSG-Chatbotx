@@ -9,6 +9,7 @@ import type {
 import { logger } from "../../lib/logger"
 import { integrationService } from "../../services/integrations"
 import { normalizeEpochTimestamp } from "../utils/message"
+import { sendReadReceipt } from "./step-handlers"
 
 export const contactMarkAsRead = async (
   props: IntegrationJobContactMarkAsRead["data"],
@@ -78,10 +79,38 @@ export const contactMarkAsRead = async (
   })
 }
 
+/**
+ * Forkpatch 9: the business read a conversation through the public API
+ * (`POST /v1/conversations/{id}/read`), so send the channel "Seen" receipt.
+ * For WhatsApp that is `status: read` on the latest incoming message, which
+ * Meta applies to every earlier message in the chat; under Coexistence it
+ * also clears the unread badge in the WhatsApp Business app. Reuses the Mark
+ * Read flow step's receipt, so it is best-effort and never throws.
+ */
 export const agentMarkAsRead = async (
-  _props: IntegrationJobAgentMarkAsRead["data"],
+  props: IntegrationJobAgentMarkAsRead["data"],
 ) => {
-  // TODO: Implement
+  const conversation =
+    typeof props.conversationId === "string"
+      ? await conversationService.findByIdWithContactUnscoped({
+          id: props.conversationId,
+        })
+      : props.conversationId
+
+  if (!conversation) {
+    logger.debug(
+      { conversationId: props.conversationId },
+      "agentMarkAsRead: conversation not found",
+    )
+    return
+  }
+
+  // Comment threads (`sourceId` = post id) are not a DM the contact opened.
+  if (conversation.sourceId !== null) {
+    return
+  }
+
+  await sendReadReceipt({ conversation, contactInbox: null })
 }
 
 const parseReadTimestamp = (payload: unknown): Date | null => {
