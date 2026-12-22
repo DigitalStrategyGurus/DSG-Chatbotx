@@ -84,6 +84,14 @@ vi.mock(
   }),
 )
 
+const enqueueIntegrationJob = vi.fn()
+vi.mock("@chatbotx.io/worker-config", () => ({ enqueueIntegrationJob }))
+
+const loggerWarn = vi.fn()
+vi.mock("@/lib/log", () => ({
+  logger: { warn: loggerWarn, info: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}))
+
 vi.mock("@/lib/workspace-quota", () => ({
   assertWorkspaceNotBlocked: vi.fn(),
 }))
@@ -217,6 +225,32 @@ describe("POST /v1/conversations/{id}/read", () => {
       expect.objectContaining({ workspaceId: "ws-1", id: "1" }),
     )
     expect(result).toEqual({ success: true })
+  })
+
+  // Forkpatch 9: the read is also sent to the channel (WhatsApp status read).
+  test("enqueues agentMarkAsRead after storing the read", async () => {
+    await procedure.handler?.({ context, input: { id: "1" } })
+
+    expect(enqueueIntegrationJob).toHaveBeenCalledWith({
+      type: "agentMarkAsRead",
+      data: { conversationId: "1" },
+    })
+    const readOrder =
+      conversationService.updateReadStatus.mock.invocationCallOrder[0]
+    const enqueueOrder = enqueueIntegrationJob.mock.invocationCallOrder[0]
+    expect(readOrder).toBeLessThan(enqueueOrder as number)
+  })
+
+  test("a queue failure is logged and the read still succeeds", async () => {
+    enqueueIntegrationJob.mockRejectedValueOnce(new Error("redis down"))
+
+    const result = await procedure.handler?.({
+      context,
+      input: { id: "1" },
+    })
+
+    expect(result).toEqual({ success: true })
+    expect(loggerWarn).toHaveBeenCalled()
   })
 })
 

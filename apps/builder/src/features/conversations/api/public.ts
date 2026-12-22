@@ -12,9 +12,11 @@ import {
   conversationBotCategories,
   conversationStatuses,
 } from "@chatbotx.io/database/partials"
+import { enqueueIntegrationJob } from "@chatbotx.io/worker-config"
 import z from "zod"
 import { successResponse } from "@/features/common/schema"
 import { contactFilterCriteriaSchema } from "@/features/contact-filter"
+import { logger } from "@/lib/log"
 import { mcpSpec } from "@/lib/orpc/mcp-annotations"
 import {
   possibleErrorsOnFindingResource,
@@ -342,6 +344,21 @@ export const conversationsPublicRouter = {
         id: input.id,
         agentLastReadAt: new Date(),
       })
+      // Forkpatch 9: also tell the channel the business read the conversation
+      // (WhatsApp `status: read`, which under Coexistence also clears the
+      // unread badge in the Business app). Best-effort: the read itself is
+      // already stored, so a queue failure must not fail the request.
+      try {
+        await enqueueIntegrationJob({
+          type: "agentMarkAsRead",
+          data: { conversationId: input.id },
+        })
+      } catch (err) {
+        logger.warn(
+          { err, workspaceId, conversationId: input.id },
+          "conversation read: agentMarkAsRead enqueue failed",
+        )
+      }
       return { success: true as const }
     }),
 

@@ -26,6 +26,12 @@ const {
   mockRunChannelHandler: vi.fn(),
 }))
 
+// handlers/conversation also hosts agentMarkAsRead (forkpatch 9), which reuses
+// the Mark Read step's receipt; step-handlers loads the flow config and the
+// channel registry, out of scope for these contact-side receipts.
+vi.mock("../src/integration/handlers/step-handlers", () => ({
+  sendReadReceipt: vi.fn(),
+}))
 vi.mock("../src/events/message/handlers/forward-message-event", () => ({
   enqueueMessageEvent: mockEnqueueMessageEvent,
 }))
