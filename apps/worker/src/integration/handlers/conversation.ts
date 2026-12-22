@@ -9,7 +9,6 @@ import type {
 import { logger } from "../../lib/logger"
 import { integrationService } from "../../services/integrations"
 import { normalizeEpochTimestamp } from "../utils/message"
-import { sendReadReceipt } from "./step-handlers"
 
 export const contactMarkAsRead = async (
   props: IntegrationJobContactMarkAsRead["data"],
@@ -110,6 +109,10 @@ export const agentMarkAsRead = async (
     return
   }
 
+  // Loaded lazily: step-handlers pulls in the flow config and the channel
+  // registry, which this module (and its consumers' tests) must not load at
+  // import time.
+  const { sendReadReceipt } = await import("./step-handlers")
   await sendReadReceipt({ conversation, contactInbox: null })
 }
 
