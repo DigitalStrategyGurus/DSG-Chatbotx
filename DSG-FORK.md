@@ -143,9 +143,9 @@ Bestaande upstream-regels zijn niet gewijzigd of verwijderd.
 Een kliniek in Odaveth kan een bijlage verwijderen zodat ze nergens bij ons bewaard blijft.
 Unibox roept dit eindpunt aan; de grafsteen (wie, wanneer, reden) houdt Odaveth bij.
 
-- Route `POST /v1/conversations/{conversationId}/messages/{messageId}/attachments/{index}/wipe`
+- Route `POST /v1/conversations/{conversationId}/messages/{messageId}/attachments/{attachmentIndex}/wipe`
   (workspace-token, scope `inbox`). Body `{createdAt, wipeId}`: `createdAt` van het bericht
-  zoals `messages.list` het geeft, `wipeId` alleen voor de logregel. `index` is de positie in
+  zoals `messages.list` het geeft, `wipeId` alleen voor de logregel. `attachmentIndex` is de positie in
   `attachments`, vanaf 0.
 - `200 {attachmentId, alreadyWiped}`. Onbekend bericht, ander gesprek of index buiten de lijst:
   `404`. Een opslagfout geeft een 5xx; de rij blijft dan ongewijzigd en een herhaling wist opnieuw.

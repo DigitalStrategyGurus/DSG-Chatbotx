@@ -2363,6 +2363,11 @@ exports[`public API spec — operation naming guard > operation list (operationI
     "path": "/v1/conversations/{conversationId}/messages/{messageId}",
   },
   {
+    "method": "POST",
+    "operationId": "messages.wipeAttachment",
+    "path": "/v1/conversations/{conversationId}/messages/{messageId}/attachments/{attachmentIndex}/wipe",
+  },
+  {
     "method": "DELETE",
     "operationId": "messengerChannels.disconnect",
     "path": "/v1/messenger-channels/{id}",

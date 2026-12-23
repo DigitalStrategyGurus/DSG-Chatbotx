@@ -410,17 +410,17 @@ describe("DELETE /v1/conversations/{conversationId}/messages/{messageId}", () =>
   })
 })
 
-describe("POST /v1/conversations/{conversationId}/messages/{messageId}/attachments/{index}/wipe", () => {
+describe("POST /v1/conversations/{conversationId}/messages/{messageId}/attachments/{attachmentIndex}/wipe", () => {
   const procedure = findProcedure(
     "POST",
-    "/v1/conversations/{conversationId}/messages/{messageId}/attachments/{index}/wipe",
+    "/v1/conversations/{conversationId}/messages/{messageId}/attachments/{attachmentIndex}/wipe",
   )
   const createdAt = new Date("2026-12-20T10:00:00Z")
   const input = {
     conversationId: "conv-1",
     messageId: "msg-1",
     createdAt,
-    index: 2,
+    attachmentIndex: 2,
     wipeId: "wis-1",
   }
 

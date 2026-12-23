@@ -56,10 +56,10 @@ export const messageIdWithCreatedAtParam = messageIdPathParam.and(
 )
 
 // DSG forkpatch 10: wipe one attachment of one message (Unibox, Odaveth S46).
-// `index` is a path param; `createdAt` and `wipeId` travel in the JSON body.
+// `attachmentIndex` is a path param; `createdAt` and `wipeId` travel in the JSON body.
 export const wipeAttachmentPublicRequest = messageIdWithCreatedAtParam.and(
   z.object({
-    index: z.coerce
+    attachmentIndex: z.coerce
       .number()
       .int()
       .min(0)

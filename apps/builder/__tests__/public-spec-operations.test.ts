@@ -640,6 +640,8 @@ describe("public API spec — operation naming guard", () => {
   // itself, which is exactly how `ads.retryCampaign` et al. used to read as
   // "retry the operation-id" instead of "retry the messaging ad".
   const ALLOWED_BARE_PATH_PARAM_NAMES = new Set([
+    // DSG forkpatch 10: position of an attachment in a message, not an id.
+    "attachmentIndex",
     "channel",
     "id",
     "identifier",

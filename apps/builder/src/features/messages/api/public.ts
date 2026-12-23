@@ -323,10 +323,10 @@ export const messagesPublicRouter = {
   wipeAttachment: workspaceTokenAuthAPI
     .route({
       method: "POST",
-      path: "/v1/conversations/{conversationId}/messages/{messageId}/attachments/{index}/wipe",
+      path: "/v1/conversations/{conversationId}/messages/{messageId}/attachments/{attachmentIndex}/wipe",
       summary: "Wipe one message attachment",
       description:
-        "Deletes the stored file (and thumbnail) of one attachment for good and marks it unavailable, so it is never served, mirrored or restored again. Take `messageId`/`createdAt` from `messages.list`; `index` is the attachment's position in `attachments`. Idempotent.",
+        "Deletes the stored file (and thumbnail) of one attachment for good and marks it unavailable, so it is never served, mirrored or restored again. Take `messageId`/`createdAt` from `messages.list`; `attachmentIndex` is the attachment's position in `attachments`. Idempotent.",
       tags: ["Messages"],
     })
     .input(wipeAttachmentPublicRequest)
@@ -340,7 +340,7 @@ export const messagesPublicRouter = {
           conversationId: input.conversationId,
           messageId: input.messageId,
           messageCreatedAt: input.createdAt,
-          index: input.index,
+          index: input.attachmentIndex,
           wipeId: input.wipeId,
         })
       } catch (err) {
