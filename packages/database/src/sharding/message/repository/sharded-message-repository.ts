@@ -5,6 +5,7 @@ import {
 } from "@chatbotx.io/redis"
 import {
   and,
+  asc,
   desc,
   eq,
   gt,
@@ -305,10 +306,15 @@ export class ShardedMessageRepository implements IMessageRepository {
           eq(attachmentModel.messageCreatedAt, messageCreatedAts[i]),
         ),
       )
+      // DSG forkpatch 10: a fixed order (snowflake ids follow creation), so
+      // `attachments[n]` names the same file on every read. Without it the
+      // order followed the heap or the compressed chunk, and an UPDATE on
+      // one row could move it.
       const attachments = await db
         .select()
         .from(attachmentModel)
         .where(or(...perMessageConditions))
+        .orderBy(asc(attachmentModel.id))
       return attachments as AttachmentModel[]
     }
 
@@ -316,6 +322,7 @@ export class ShardedMessageRepository implements IMessageRepository {
       .select()
       .from(attachmentModel)
       .where(inArray(attachmentModel.messageId, messageIds))
+      .orderBy(asc(attachmentModel.id))
 
     return attachments as AttachmentModel[]
   }

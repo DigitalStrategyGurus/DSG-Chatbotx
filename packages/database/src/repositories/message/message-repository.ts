@@ -207,8 +207,11 @@ export interface UpdateAttachmentParams {
   fields: {
     height?: number
     mimeType: string
+    // DSG forkpatch 10: a wipe clears the file name and thumbnail as well.
+    name?: string | null
     originPath: string
     size: number
+    thumbnailPath?: string | null
     width?: number
   }
   id: string

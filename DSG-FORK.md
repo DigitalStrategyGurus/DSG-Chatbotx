@@ -20,6 +20,8 @@ met prefix `forkpatch(<n>):` op een branch `dsg/v<upstream-versie>`.
 | 6 | WhatsApp koppelen namens de eigenaar: code inwisselen en nummer koppelen (S27) | dsg.4 |
 | 7 | Inkomende kanaalberichten doorsturen naar Unibox (S20) | dsg.3 |
 | 8 | Coexistence-echo’s, wissen/bewerken als markering en berichtstatus naar Unibox | dsg.5 |
+| 9 | Lezen via de API stuurt status read naar het kanaal (S31) | dsg.6 |
+| 10 | Eén bijlage van één bericht wissen via de publieke API (Odaveth S46) | nog niet getagd |
 
 ## Forkpatch 5: provisioning-API
 
@@ -135,6 +137,37 @@ Aanvulling op fork-only patch 5: `packages/business/src/provisioning/service.ts`
 `packages/business/__tests__/provisioning-token-service.test.ts` en
 `apps/builder/__tests__/internal-provisioning-tokens-route.test.ts`.
 Bestaande upstream-regels zijn niet gewijzigd of verwijderd.
+
+## Forkpatch 10: één bijlage wissen (Odaveth S46)
+
+Een kliniek in Odaveth kan een bijlage verwijderen zodat ze nergens bij ons bewaard blijft.
+Unibox roept dit eindpunt aan; de grafsteen (wie, wanneer, reden) houdt Odaveth bij.
+
+- Route `POST /v1/conversations/{conversationId}/messages/{messageId}/attachments/{index}/wipe`
+  (workspace-token, scope `inbox`). Body `{createdAt, wipeId}`: `createdAt` van het bericht
+  zoals `messages.list` het geeft, `wipeId` alleen voor de logregel. `index` is de positie in
+  `attachments`, vanaf 0.
+- `200 {attachmentId, alreadyWiped}`. Onbekend bericht, ander gesprek of index buiten de lijst:
+  `404`. Een opslagfout geeft een 5xx; de rij blijft dan ongewijzigd en een herhaling wist opnieuw.
+- Werk: `wipeMessageAttachment` in `packages/channel-registry/src/attachment-wipe.ts`, onder
+  dezelfde lock per bericht als spiegelen en herstellen (`media-lock.ts`). Eerst de objecten
+  (`originPath`, `thumbnailPath`) uit de opslag, daarna de rij: `originPath` wordt
+  `failed:wiped` (`WIPED_ORIGIN_PATH`), `thumbnailPath` en `name` leeg, `size` 0, `mimeType`
+  blijft. Elk mediapad behandelt `failed:` al als definitief onbeschikbaar: de mediaroute toont
+  de placeholder `unavailable.svg`, spiegelen en herstellen stoppen. Idempotent.
+- De rij blijft staan zodat de andere bijlagen van het bericht hun positie houden. Daarvoor
+  sorteert `queryAttachmentsForMessages` nu op `id` (snowflake, volgt de aanmaak); vroeger
+  volgde de volgorde de heap of de gecomprimeerde chunk (`compress_orderby createdAt DESC`).
+- Buiten bereik: wat al bij Meta of op de telefoon van de patiënt staat (S46 beslissing 1).
+
+Geraakte upstream-bestanden: `features/messages/api/public.ts`, `features/messages/schema/public.ts`,
+`__tests__/messages-public-api.test.ts`, `business/src/media/resolve-media-url.ts`,
+`channel-registry/src/media-hydration.ts` (lock-sleutel uit `media-lock.ts`),
+`channel-registry/package.json` (export `./attachment-wipe`),
+`database/src/repositories/message/message-repository.ts` (`name`, `thumbnailPath` in
+`UpdateAttachmentParams`), `sharded-message-repository.ts` (+ test, `orderBy`).
+Nieuwe fork-only bestanden: `channel-registry/src/attachment-wipe.ts`, `media-lock.ts`,
+`channel-registry/__tests__/attachment-wipe.test.ts`.
 
 ## Forkpatch 8: echo's, wissen/bewerken als markering, status per bericht naar Unibox
 

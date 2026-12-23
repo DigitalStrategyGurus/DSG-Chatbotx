@@ -57,6 +57,7 @@ import {
   MediaTooLargeError,
   readBodyWithCap as readBodyWithCapPrimitive,
 } from "@chatbotx.io/utils/media-download"
+import { mediaHydrationLockKey } from "./media-lock"
 import {
   type IntegrationRow,
   integrationService,
@@ -1005,7 +1006,7 @@ export async function ensureAttachmentMirrored(input: {
   }
 
   return await distributedLock.runExclusive({
-    key: `media-hydration:${input.workspaceId}:${initial.attachment.messageId}`,
+    key: mediaHydrationLockKey(input.workspaceId, initial.attachment.messageId),
     timeoutInSeconds: MEDIA_LOCK_TTL_SECONDS,
     ...(input.lockWaitSeconds === undefined
       ? {}
@@ -1256,7 +1257,7 @@ export async function restoreMirroredAttachment(input: {
   }
 
   return await distributedLock.runExclusive({
-    key: `media-hydration:${input.workspaceId}:${lookup.attachment.messageId}`,
+    key: mediaHydrationLockKey(input.workspaceId, lookup.attachment.messageId),
     timeoutInSeconds: MEDIA_LOCK_TTL_SECONDS,
     fn: async () => {
       const match = await matchFreshMedia(lookup, input)

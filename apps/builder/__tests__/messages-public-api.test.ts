@@ -112,6 +112,13 @@ vi.mock("@/lib/workspace-quota", () => ({
   assertWorkspaceNotBlocked: vi.fn(),
 }))
 
+const wipeMessageAttachment = vi.fn()
+class AttachmentToWipeNotFoundError extends Error {}
+vi.mock("@chatbotx.io/channel-registry/attachment-wipe", () => ({
+  AttachmentToWipeNotFoundError,
+  wipeMessageAttachment,
+}))
+
 await import("@/features/messages/api/public")
 
 const findProcedure = (method: string, path: string) => {
@@ -400,6 +407,62 @@ describe("DELETE /v1/conversations/{conversationId}/messages/{messageId}", () =>
       conversationId: "conv-1",
       parsedInput: { id: "msg-1", createdAt },
     })
+  })
+})
+
+describe("POST /v1/conversations/{conversationId}/messages/{messageId}/attachments/{index}/wipe", () => {
+  const procedure = findProcedure(
+    "POST",
+    "/v1/conversations/{conversationId}/messages/{messageId}/attachments/{index}/wipe",
+  )
+  const createdAt = new Date("2026-12-20T10:00:00Z")
+  const input = {
+    conversationId: "conv-1",
+    messageId: "msg-1",
+    createdAt,
+    index: 2,
+    wipeId: "wis-1",
+  }
+
+  test("delegates to wipeMessageAttachment within the caller's workspace", async () => {
+    wipeMessageAttachment.mockResolvedValue({
+      attachmentId: "att-1",
+      alreadyWiped: false,
+    })
+
+    const result = await procedure.handler?.({ context, input })
+
+    expect(result).toEqual({ attachmentId: "att-1", alreadyWiped: false })
+    expect(wipeMessageAttachment).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      conversationId: "conv-1",
+      messageId: "msg-1",
+      messageCreatedAt: createdAt,
+      index: 2,
+      wipeId: "wis-1",
+    })
+  })
+
+  test("maps a missing message or attachment to not found", async () => {
+    wipeMessageAttachment.mockRejectedValue(
+      new AttachmentToWipeNotFoundError("Attachment not found"),
+    )
+
+    const err = await procedure
+      .handler?.({ context, input })
+      .catch((e: unknown) => e)
+    // notFoundException is mocked as a plain Error carrying the message.
+    expect(err).toBeInstanceOf(Error)
+    expect(err).not.toBeInstanceOf(AttachmentToWipeNotFoundError)
+    expect((err as Error).message).toBe("Attachment not found")
+  })
+
+  test("lets any other failure through, so the caller retries", async () => {
+    wipeMessageAttachment.mockRejectedValue(new Error("storage down"))
+
+    await expect(procedure.handler?.({ context, input })).rejects.toThrow(
+      "storage down",
+    )
   })
 })
 

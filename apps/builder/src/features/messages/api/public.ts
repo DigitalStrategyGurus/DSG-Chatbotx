@@ -5,6 +5,10 @@ import {
 } from "@chatbotx.io/business"
 import { notFoundException } from "@chatbotx.io/business/errors"
 import {
+  AttachmentToWipeNotFoundError,
+  wipeMessageAttachment,
+} from "@chatbotx.io/channel-registry/attachment-wipe"
+import {
   IMAGES_NOT_SUPPORTED_ON_CHANNEL_CODE,
   PRODUCT_MESSAGE_UNRESOLVABLE_CODE,
 } from "@chatbotx.io/database/partials"
@@ -51,6 +55,8 @@ import {
   messageIdWithCreatedAtParam,
   requestCallPermissionPublicRequest,
   sendWhatsappTemplatePublicRequest,
+  wipeAttachmentPublicRequest,
+  wipeAttachmentPublicResponse,
 } from "../schema/public"
 
 const workspaceTokenAuthAPI = workspaceTokenAuthAPIForScope("inbox")
@@ -309,6 +315,40 @@ export const messagesPublicRouter = {
         conversationId: input.conversationId,
         parsedInput: { id: input.messageId, createdAt: input.createdAt },
       })
+    }),
+
+  // DSG forkpatch 10 (Odaveth S46): an Odaveth clinic removes an attachment
+  // so it is stored nowhere on our side. Bytes leave storage; the row stays
+  // with a wiped marker so the other attachments keep their position.
+  wipeAttachment: workspaceTokenAuthAPI
+    .route({
+      method: "POST",
+      path: "/v1/conversations/{conversationId}/messages/{messageId}/attachments/{index}/wipe",
+      summary: "Wipe one message attachment",
+      description:
+        "Deletes the stored file (and thumbnail) of one attachment for good and marks it unavailable, so it is never served, mirrored or restored again. Take `messageId`/`createdAt` from `messages.list`; `index` is the attachment's position in `attachments`. Idempotent.",
+      tags: ["Messages"],
+    })
+    .input(wipeAttachmentPublicRequest)
+    .output(wipeAttachmentPublicResponse)
+    .errors(possibleErrorsOnMutatingResource)
+    .handler(async ({ context, input }) => {
+      await assertConversationAccessForCaller(context, input.conversationId)
+      try {
+        return await wipeMessageAttachment({
+          workspaceId: context.workspace.id,
+          conversationId: input.conversationId,
+          messageId: input.messageId,
+          messageCreatedAt: input.createdAt,
+          index: input.index,
+          wipeId: input.wipeId,
+        })
+      } catch (err) {
+        if (err instanceof AttachmentToWipeNotFoundError) {
+          throw notFoundException(err.message)
+        }
+        throw err
+      }
     }),
 
   changeAttributes: workspaceTokenAuthAPI

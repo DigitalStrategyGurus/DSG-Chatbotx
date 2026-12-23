@@ -55,6 +55,35 @@ export const messageIdWithCreatedAtParam = messageIdPathParam.and(
   }),
 )
 
+// DSG forkpatch 10: wipe one attachment of one message (Unibox, Odaveth S46).
+// `index` is a path param; `createdAt` and `wipeId` travel in the JSON body.
+export const wipeAttachmentPublicRequest = messageIdWithCreatedAtParam.and(
+  z.object({
+    index: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(99)
+      .describe(
+        "Position of the attachment in the message's `attachments`, counted from 0, as returned by the message endpoints.",
+      ),
+    wipeId: z
+      .string()
+      .min(1)
+      .max(64)
+      .describe(
+        "The caller's id for this wipe (logged only). Repeating the call with any id is safe.",
+      ),
+  }),
+)
+
+export const wipeAttachmentPublicResponse = z.object({
+  attachmentId: z.string(),
+  alreadyWiped: z
+    .boolean()
+    .describe("True when an earlier call had already wiped this attachment."),
+})
+
 // Kept in sync with `editMessage`'s return shape
 // (`@/features/messages/actions/edit-message.action.ts`) via the
 // `satisfies`-style check in that file's test — oRPC output schemas silently

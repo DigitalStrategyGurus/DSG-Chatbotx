@@ -968,13 +968,17 @@ function makeReadShardClient(messages: ReadMessage[]) {
       }
       return chain
     }
+    // Attachments: DSG forkpatch 10 sorts them by id, so the chain ends there.
     const chain = {
       from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockResolvedValue([]),
+      where: vi.fn().mockReturnThis(),
+      orderBy: vi.fn().mockResolvedValue([]),
     }
+    attachmentChains.push(chain)
     return chain
   })
-  return { select }
+  const attachmentChains: { orderBy: ReturnType<typeof vi.fn> }[] = []
+  return { select, attachmentChains }
 }
 
 function makeShardInfo(timeRangeId: string, shardId: string) {
@@ -1212,6 +1216,8 @@ describe("ShardedMessageRepository.listByConversation — write-shard union", ()
     expect(shardManager.withShardClientForRead).toHaveBeenCalledTimes(1)
     expect(result.data).toHaveLength(1)
     expect(result.data[0].id).toBe("msg-hist-1")
+    // DSG forkpatch 10: attachments come back in a fixed (id) order.
+    expect(shardClient.attachmentChains[0]?.orderBy).toHaveBeenCalledTimes(1)
   })
 
   test("does not double-query when the write shard is already in the time-range set", async () => {

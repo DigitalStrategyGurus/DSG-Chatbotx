@@ -79,6 +79,18 @@ export const isFailedOriginPath = (originPath: string): boolean =>
 export const isStoredObjectPath = (originPath: string): boolean =>
   !(isPendingOriginPath(originPath) || isFailedOriginPath(originPath))
 
+/**
+ * DSG forkpatch 10: the bytes of this attachment were wiped on request (an
+ * Odaveth clinic removed it). A failed marker on purpose: every media path
+ * already treats `failed:` as permanently unavailable, so nothing serves,
+ * mirrors or restores the attachment again. The row itself stays, so the
+ * position of the message's other attachments does not shift.
+ */
+export const WIPED_ORIGIN_PATH = `${FAILED_PREFIX}wiped`
+
+export const isWipedOriginPath = (originPath: string): boolean =>
+  originPath === WIPED_ORIGIN_PATH
+
 // A fallback URL is only used after its attachment's presigned storage URL
 // (1 hour) fails, so it must outlive it — otherwise an inbox left open past the
 // hour has an expired fallback exactly when it needs one.
