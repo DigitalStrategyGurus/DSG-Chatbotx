@@ -672,6 +672,11 @@ vi.mock("../src/integration/handlers/leaderboard-sources", () => ({
   awardReactionLeaderboard: mockAwardReactionLeaderboard,
 }))
 
+const mockForwardWhatsappReactions = vi.fn()
+vi.mock("../src/integration/handlers/whatsapp-reaction", () => ({
+  forwardWhatsappReactions: mockForwardWhatsappReactions,
+}))
+
 const mockRunAsMissedCommentReplay = vi.fn((callback: () => Promise<unknown>) =>
   callback(),
 )
@@ -686,8 +691,12 @@ vi.mock(
 // Import after mocks
 // ---------------------------------------------------------------------------
 
-const { metaReferralToContactSource, receiveComment, receiveMessage } =
-  await import("../src/integration/handlers/received-message")
+const {
+  metaReferralToContactSource,
+  processMessageReaction,
+  receiveComment,
+  receiveMessage,
+} = await import("../src/integration/handlers/received-message")
 const { encodeButtonPayload } = await import("@chatbotx.io/flow-config")
 const { logger } = await import("../src/lib/logger")
 const { allIntegrations, integrationService } = await import(
@@ -7667,5 +7676,89 @@ describe("receiveMessage — inbound commerce events", () => {
     expect(result?.message).not.toBeNull()
     expect(savedContentAttributes()).toEqual({ catalog_id: "cat-1" })
     expect(mockEmitShoppingCartSent).not.toHaveBeenCalled()
+  })
+})
+
+describe("processMessageReaction — forkpatch 11", () => {
+  const reaction = {
+    integrationType: "whatsapp",
+    integrationIdentifier: "phone-1",
+    messageId: "wamid.original",
+    action: "react" as const,
+    emoji: "👍",
+    contactSourceId: "psid-123",
+    eventId: "wamid.reaction",
+    timestamp: "1700000000",
+  }
+  const row = (isNew: boolean, text = "Reacted 👍") => ({
+    message: { id: "msg-r", text, createdAt: new Date() },
+    isNew,
+  })
+
+  beforeEach(() => {
+    mockForwardWhatsappReactions.mockReset().mockResolvedValue(undefined)
+    mockAwardReactionLeaderboard.mockClear()
+    mockCreateOrUpdate.mockReset().mockResolvedValue(row(true))
+    mockFindContactInbox.mockResolvedValue({
+      ...fakeContactInbox,
+      contact: fakeContact,
+    })
+    mockConversationFindOrCreate.mockResolvedValue(fakeConversation)
+    vi.mocked(
+      integrationService.identifyInboxAndIntegrationAuthFromIdentifier,
+    ).mockResolvedValue({
+      inbox: fakeInbox,
+      integration: fakeIntegrationRow,
+    } as never)
+  })
+
+  // `isNew` false: the same emoji again after a removal hits the old row.
+  test.each([
+    true,
+    false,
+  ])("forwards and keeps the activity row (new row: %s)", async (isNew) => {
+    mockCreateOrUpdate.mockResolvedValue(row(isNew))
+    await processMessageReaction(reaction)
+    expect(mockForwardWhatsappReactions).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: "ws-1",
+      inboxId: "inbox-1",
+      by: "contact",
+      reactions: [
+        {
+          contactInboxId: "ci-1",
+          sourceId: "wamid.original",
+          eventId: "wamid.reaction",
+          emoji: "👍",
+          at: "2023-11-14T22:13:20.000Z",
+        },
+      ],
+    })
+    expect(mockCreateOrUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  test("a removal forwards emoji null", async () => {
+    await processMessageReaction({
+      ...reaction,
+      action: "unreact",
+      emoji: undefined,
+    })
+    expect(
+      mockForwardWhatsappReactions.mock.calls[0]?.[0].reactions[0].emoji,
+    ).toBeNull()
+  })
+
+  test("a failed enqueue leaves the row to the retry", async () => {
+    mockForwardWhatsappReactions.mockRejectedValue(new Error("redis"))
+    await expect(processMessageReaction(reaction)).rejects.toThrow("redis")
+    expect(mockCreateOrUpdate).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    { integrationType: "messenger" },
+    { eventId: undefined },
+  ])("does not forward with %j", async (override) => {
+    await processMessageReaction({ ...reaction, ...override })
+    expect(mockForwardWhatsappReactions).not.toHaveBeenCalled()
+    expect(mockCreateOrUpdate).toHaveBeenCalledTimes(1)
   })
 })

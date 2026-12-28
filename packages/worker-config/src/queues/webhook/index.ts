@@ -57,6 +57,14 @@ export type ForwardMessageEvent =
       statusAt: string
       error?: { code: string | number }
     }
+  // DSG forkpatch 11: `emoji` null means the reaction was removed.
+  | {
+      event: "message_reaction"
+      by: "contact" | "business"
+      at: string
+      eventId: string
+      emoji: string | null
+    }
 
 export type WebhookJobForwardMessageEvent = {
   type: "forwardMessageEvent"

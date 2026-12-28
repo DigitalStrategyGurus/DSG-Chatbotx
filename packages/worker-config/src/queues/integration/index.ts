@@ -228,6 +228,9 @@ export type IntegrationJobMessageReaction = {
     action: "react" | "unreact"
     emoji?: string
     contactSourceId: string
+    /** DSG forkpatch 11 (WhatsApp only): wamid and time of the reaction itself. */
+    eventId?: string
+    timestamp?: string | number
   }
 }
 

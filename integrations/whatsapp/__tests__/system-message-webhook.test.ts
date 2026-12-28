@@ -304,6 +304,29 @@ describe("forkpatch 8 live marks", () => {
   })
 })
 
+test("forkpatch 11: a reaction job carries its own wamid and time", async () => {
+  const { queueAdd } = await handle({
+    messages: [
+      {
+        id: "wamid.reaction",
+        from: "contact_fake",
+        timestamp: "1700000000",
+        type: "reaction",
+        reaction: { message_id: "wamid.original", emoji: "👍" },
+      },
+    ],
+  })
+  expect(queueAdd).toHaveBeenCalledTimes(1)
+  expect(queueAdd.mock.calls[0]?.[0]).toBe("messageReaction")
+  expect(queueAdd.mock.calls[0]?.[1].data).toMatchObject({
+    messageId: "wamid.original",
+    action: "react",
+    emoji: "👍",
+    eventId: "wamid.reaction",
+    timestamp: "1700000000",
+  })
+})
+
 test.each([
   "sent",
   "delivered",

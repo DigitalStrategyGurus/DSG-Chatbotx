@@ -139,6 +139,7 @@ import {
   isInstagramViaFacebook,
   resolveIntegrationContextFromContactInbox,
 } from "../../services/integrations"
+import { normalizeEpochTimestamp } from "../utils/message"
 import { isCommentReply, processCommentAutomation } from "./comment-automation"
 import { resolveLiveComment } from "./comment-automation/live-comment"
 import { runAsMissedCommentReplay } from "./comment-automation/replay-priority"
@@ -170,6 +171,7 @@ import {
 } from "./sync-ad-labels"
 import { recordInboundThreadControl } from "./thread-control-inbound"
 import { resolveTiktokCommenterIdentity } from "./tiktok-comment-identity"
+import { forwardWhatsappReactions } from "./whatsapp-reaction"
 
 type ContactInboxTracking = ContactInboxTrackingData
 
@@ -2244,6 +2246,8 @@ export const processMessageReaction = async (
     action,
     emoji,
     contactSourceId,
+    eventId,
+    timestamp,
   } = props
 
   const { inbox } =
@@ -2279,6 +2283,26 @@ export const processMessageReaction = async (
     action === "react"
       ? `Reacted${emoji ? ` ${emoji}` : ""}`
       : "Removed a reaction"
+
+  // DSG forkpatch 11: outside the `isNew` branch, because the row's key has no
+  // time in it: the same emoji after a removal hits the old row. Before the
+  // row, so a retry after a failed enqueue still runs the `isNew` effects.
+  if (integrationType === "whatsapp" && eventId) {
+    await forwardWhatsappReactions({
+      workspaceId: inbox.workspaceId,
+      inboxId: inbox.id,
+      by: "contact",
+      reactions: [
+        {
+          contactInboxId: existingContactInbox.id,
+          sourceId: messageId,
+          eventId,
+          emoji: action === "react" ? (emoji ?? null) : null,
+          at: normalizeEpochTimestamp(timestamp)?.toISOString(),
+        },
+      ],
+    })
+  }
 
   const { message: reactionRow, isNew } = await repository.createOrUpdate({
     id: createId(),

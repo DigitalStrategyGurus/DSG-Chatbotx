@@ -2,6 +2,7 @@ import { isWhatsappHistoryTerminal } from "@chatbotx.io/business/coexist/history
 import type { WhatsappCoexistStagingModel } from "@chatbotx.io/database/types"
 import type { IncomingContact } from "@chatbotx.io/sdk"
 import { logger } from "../../../lib/logger"
+import type { BusinessReaction } from "../whatsapp-reaction"
 import type { HistoricalContactMessages } from "./bulk-historical-import"
 import type {
   EditPatch,
@@ -28,6 +29,7 @@ export type ReducedBatch = {
   mediaFollowUps: MediaFollowUp[]
   edits: EditPatch[]
   revokes: RevokePatch[]
+  reactions: BusinessReaction[]
   parseFailedRowIds: string[]
   declined: boolean
   metadata: HistoryMetadata | null
@@ -49,6 +51,7 @@ export const reduceStagedRows = (
     mediaFollowUps: [],
     edits: [],
     revokes: [],
+    reactions: [],
     parseFailedRowIds: [],
     declined: false,
     metadata: null,
@@ -81,6 +84,7 @@ export const reduceStagedRows = (
     reduced.mediaFollowUps.push(...extracted.mediaFollowUps)
     reduced.edits.push(...extracted.edits)
     reduced.revokes.push(...extracted.revokes)
+    reduced.reactions.push(...extracted.reactions)
     reduced.declined ||= extracted.declined
     // The terminal signal is checked per metadata ENTRY as well as from the
     // reduced metadata at the end of the drain: cheaper, and it holds even when

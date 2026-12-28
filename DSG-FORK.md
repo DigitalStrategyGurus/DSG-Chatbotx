@@ -22,6 +22,7 @@ met prefix `forkpatch(<n>):` op een branch `dsg/v<upstream-versie>`.
 | 8 | Coexistence-echo’s, wissen/bewerken als markering en berichtstatus naar Unibox | dsg.5 |
 | 9 | Lezen via de API stuurt status read naar het kanaal (S31) | dsg.6 |
 | 10 | Eén bijlage van één bericht wissen via de publieke API (Odaveth S46) | nog niet getagd |
+| 11 | Emoji-reacties van patiënt en kliniek naar Unibox (S34) | nog niet getagd |
 
 ## Forkpatch 5: provisioning-API
 
@@ -137,6 +138,45 @@ Aanvulling op fork-only patch 5: `packages/business/src/provisioning/service.ts`
 `packages/business/__tests__/provisioning-token-service.test.ts` en
 `apps/builder/__tests__/internal-provisioning-tokens-route.test.ts`.
 Bestaande upstream-regels zijn niet gewijzigd of verwijderd.
+
+## Forkpatch 11: emoji-reacties naar Unibox (S34)
+
+Een reactie hoort bij het bericht waarop gereageerd werd. ChatbotX geeft ze door en bewaart
+ze niet op het origineel; Unibox houdt per bericht en partij de jongste bij. Zelfde queue,
+config, ondertekening en retry als forkpatch 7 en 8. Geen migratie, geen nieuwe env.
+
+- **Reactie van de patiënt:** de activiteitsrij ("Reacted" plus emoji) blijft. De job
+  `messageReaction` krijgt optioneel `eventId` (wamid van de reactie) en `timestamp`; alleen
+  WhatsApp vult ze, andere kanalen gedragen zich als voorheen. Doorsturen gebeurt vóór de
+  rij en los van `isNew`: de sleutel van de rij (`<wamid>-reaction-react`) bevat geen
+  tijdstip, dus dezelfde emoji na weghalen raakt de oude rij.
+- **Reactie vanaf de klinieksgsm** (echo met `type: reaction`): geen `[reaction]`-bericht
+  meer, wel hetzelfde event. Zonder `message_id`: alleen de id loggen.
+- **Geschiedenis-import:** een reactie geeft geen rij en geen event.
+- **Envelope** `message_reaction`: gemeenschappelijke velden van patch 7,
+  `message{id,sourceId}` en `reaction{by, emoji, at}`; `by` is `contact` of `business`,
+  `emoji: null` betekent weggehaald. Delivery-id
+  `<message.id>:reaction:<sha256 van de reactie-wamid>`.
+- **Origineel of contact onbekend:** alleen ids loggen en stoppen; niet in de
+  patchbuffer van forkpatch 8.
+- **Bekende grenzen:** `findManyBySourceIds` vangt een shardfout op als "niets gevonden", dus
+  een databasestoring op dat moment kost de reactie (zelfde gedrag als forkpatch 8). Een
+  geschiedenisthread met alleen reacties maakt geen contact aan.
+- De emoji is inhoud: hij staat in de queue-job en de envelope, nooit in een logregel.
+- De vorm van een echo-reactie (`reaction{message_id, emoji}`) is overgenomen van een
+  inkomende reactie en nog niet met een echte echo getest.
+
+Geraakte upstream-bestanden: `integrations/whatsapp/src/handlers/webhook.ts`,
+`integrations/whatsapp/package.json` (export `./lib/reaction`),
+`packages/worker-config/src/queues/{integration,webhook}/index.ts`, en in
+`apps/worker/src/integration/handlers/`: `received-message.ts`,
+`coexist/whatsapp-history-payload.ts`, `coexist/whatsapp-flush-reduce.ts`,
+`coexist/whatsapp-flush.ts`. Tests: `received-message.test.ts`,
+`coexist-whatsapp-flush-bsuid.test.ts`, `system-message-webhook.test.ts`.
+Aangepaste fork-only bestanden: `forward-inbound.ts` (webhook-service),
+`forward-message-event.ts`, `inbound-forward.test.ts`. Nieuw:
+`apps/worker/src/integration/handlers/whatsapp-reaction.ts` en
+`apps/worker/__tests__/whatsapp-forkpatch11-reactions.test.ts`.
 
 ## Forkpatch 10: één bijlage wissen (Odaveth S46)
 
