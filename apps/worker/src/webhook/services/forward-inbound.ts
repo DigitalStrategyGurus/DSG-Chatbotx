@@ -38,6 +38,10 @@ export const messageEventDeliveryId = (data: ForwardData): string => {
   if (data.event === "message_status") {
     return `${data.messageId}:status:${data.status}`
   }
+  if (data.event === "message_reaction") {
+    const hash = createHash("sha256").update(data.eventId).digest("hex")
+    return `${data.messageId}:reaction:${hash}`
+  }
   const prefix = `${data.messageId}:edited:`
   const raw = prefix + data.eventId
   return raw.length <= 100
@@ -155,6 +159,9 @@ export async function forwardInboundMessage(
         contentAttributes: data.contentAttributes,
       }
       envelope.edit = { by: data.by, at: data.at }
+    }
+    if (data.event === "message_reaction") {
+      envelope.reaction = { by: data.by, emoji: data.emoji, at: data.at }
     }
     if (data.event === "message_status") {
       envelope.status = data.status

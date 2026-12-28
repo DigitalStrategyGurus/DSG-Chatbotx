@@ -17,6 +17,7 @@ import {
 } from "@chatbotx.io/worker-config"
 import { enqueueCoexistEchoes } from "../../../events/message/handlers/forward-coexist-echoes"
 import { logger } from "../../../lib/logger"
+import { forwardBusinessReactions } from "../whatsapp-reaction"
 import { bulkImportHistorical } from "./bulk-historical-import"
 import { enqueueAttachmentDownloadJobs } from "./enqueue-attachment-downloads"
 import {
@@ -238,6 +239,13 @@ const importAndPatch = async (
       "[coexist] WhatsApp attachment download enqueue failed — bytes left as pending",
     )
   }
+  // DSG forkpatch 11: after the import, so a reaction finds its original,
+  // and last, so a throw here cannot skip the attachment downloads above.
+  await forwardBusinessReactions({
+    workspaceId: context.integration.workspaceId,
+    inboxId: context.integration.inboxId,
+    reactions: reduced.reactions,
+  })
 }
 
 /**

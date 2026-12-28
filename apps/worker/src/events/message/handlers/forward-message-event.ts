@@ -24,7 +24,8 @@ export async function enqueueMessageEvent(
   } else if (data.event === "message_revoked") {
     suffix = "revoked"
   } else {
-    suffix = `edited-${createHash("sha256").update(data.eventId).digest("hex")}`
+    const kind = data.event === "message_reaction" ? "reaction" : "edited"
+    suffix = `${kind}-${createHash("sha256").update(data.eventId).digest("hex")}`
   }
   await webhookQueue.addBulk([
     {

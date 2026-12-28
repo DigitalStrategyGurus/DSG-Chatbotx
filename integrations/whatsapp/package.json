@@ -30,6 +30,7 @@
     ".": "./src/index.ts",
     "./api/*": "./src/api/*.ts",
     "./constants": "./src/constants.ts",
+    "./lib/reaction": "./src/lib/reaction.ts",
     "./test-handlers": "./src/test-handlers.ts",
     "./exception": "./src/exception.ts"
   },

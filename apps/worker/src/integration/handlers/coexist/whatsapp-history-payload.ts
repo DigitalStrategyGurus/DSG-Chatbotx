@@ -1,3 +1,4 @@
+import { readWhatsappReaction } from "@chatbotx.io/integration-whatsapp/lib/reaction"
 import {
   guessFileTypeFromMimeType,
   type IncomingAttachment,
@@ -5,6 +6,8 @@ import {
   type IncomingMessage,
 } from "@chatbotx.io/sdk"
 import { z } from "zod"
+import { logger } from "../../../lib/logger"
+import type { BusinessReaction } from "../whatsapp-reaction"
 import type {
   EditPatch,
   MediaFollowUp,
@@ -271,6 +274,8 @@ export type ExtractResult = {
   mediaFollowUps: MediaFollowUp[]
   edits: EditPatch[]
   revokes: RevokePatch[]
+  /** DSG forkpatch 11: reactions placed from the WhatsApp Business app. */
+  reactions: BusinessReaction[]
   declined: boolean
   /**
    * The furthest metadata in this payload, reduced lexicographically by
@@ -338,6 +343,7 @@ const EMPTY_EXTRACT: ExtractResult = {
   mediaFollowUps: [],
   edits: [],
   revokes: [],
+  reactions: [],
   declined: false,
   metadata: null,
   metadataEntries: [],
@@ -434,6 +440,7 @@ type ExtractAccumulator = {
   mediaFollowUps: MediaFollowUp[]
   edits: EditPatch[]
   revokes: RevokePatch[]
+  reactions: BusinessReaction[]
   metadataEntries: HistoryMetadata[]
   metadata: HistoryMetadata | null
   declined: boolean
@@ -469,6 +476,10 @@ const collectThread = (
   }
 
   for (const message of messages) {
+    // DSG forkpatch 11: a reaction from the import is neither row nor event.
+    if (message.type === "reaction") {
+      continue
+    }
     const isOutgoing = resolveIsOutgoingMessage({
       from: message.from,
       fromUserId: message.from_user_id,
@@ -610,6 +621,26 @@ const collectEchoes = (
       }
       continue
     }
+    // DSG forkpatch 11: never a `[reaction]` message.
+    if (echo.type === "reaction") {
+      const reaction = readWhatsappReaction(echo)
+      if (reaction) {
+        acc.reactions.push({
+          sourceId: reaction.messageId,
+          contactWaId: contact.sourceId,
+          contactUserId: contact.sourceUserId,
+          eventId: echo.id,
+          emoji: reaction.emoji ?? null,
+          at: provenance.at,
+        })
+      } else {
+        logger.warn(
+          { eventId: echo.id },
+          "[whatsapp-reaction] echo without message_id",
+        )
+      }
+      continue
+    }
     const text = echo.text?.body ?? (echo.type ? `[${echo.type}]` : "")
     const media = extractMedia(echo)
     const attachment = media
@@ -724,6 +755,7 @@ export const extractFromValue = (payload: unknown): ExtractResult => {
     mediaFollowUps: [],
     edits: [],
     revokes: [],
+    reactions: [],
     metadataEntries: [],
     metadata: null,
     declined: false,

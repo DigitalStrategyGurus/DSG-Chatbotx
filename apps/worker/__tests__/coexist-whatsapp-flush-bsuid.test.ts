@@ -292,6 +292,7 @@ describe("extractFromValue — malformed payload", () => {
       mediaFollowUps: [],
       edits: [],
       revokes: [],
+      reactions: [],
       declined: false,
       metadata: null,
       metadataEntries: [],

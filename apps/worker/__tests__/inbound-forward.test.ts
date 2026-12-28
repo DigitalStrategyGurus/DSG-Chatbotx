@@ -1,9 +1,12 @@
 /**
  * DSG forkpatch 7: inbound channel messages forwarded to Unibox.
  */
+import { createHash } from "node:crypto"
 import type { MessageReceivedPayload } from "@chatbotx.io/event-bus"
 import { verifyApiSignature } from "@chatbotx.io/integration-api/lib/signature"
 import { beforeEach, describe, expect, test, vi } from "vitest"
+
+const REACTION_JOB_ID = /^chatbotx-event-msg_1-reaction-[0-9a-f]{64}$/
 
 const mocks = vi.hoisted(() => ({
   addBulk: vi.fn(),
@@ -301,6 +304,13 @@ describe("forwardInboundMessage (job)", () => {
       text: "fixture-v2",
       contentAttributes: { edited: true },
     },
+    ...["👍", null].map((emoji) => ({
+      event: "message_reaction",
+      by: "contact",
+      at: "2026-11-14T10:15:01.000Z",
+      eventId: "wamid.reaction",
+      emoji,
+    })),
     ...["sent", "delivered", "read", "failed"].map((status) => ({
       event: "message_status",
       status,
@@ -326,6 +336,8 @@ describe("forwardInboundMessage (job)", () => {
       delivery = "msg_1:revoked"
     } else if (event.event === "message_edited") {
       delivery = "msg_1:edited:wamid.edit"
+    } else if (event.event === "message_reaction") {
+      delivery = `msg_1:reaction:${createHash("sha256").update("wamid.reaction").digest("hex")}`
     } else {
       delivery = `msg_1:status:${event.status}`
     }
@@ -347,6 +359,14 @@ describe("forwardInboundMessage (job)", () => {
       expect(body.message).toEqual({ id: "msg_1", sourceId: "wamid.1" })
     } else if (event.event === "message_revoked") {
       expect(body.revoke).toEqual({ by: "contact", at: event.at })
+    } else if (event.event === "message_reaction") {
+      expect(body.message).toEqual({ id: "msg_1", sourceId: "wamid.1" })
+      expect(body.reaction).toEqual({
+        by: "contact",
+        emoji: (event as { emoji: string | null }).emoji,
+        at: event.at,
+      })
+      expect(JSON.stringify(mocks.logger.info.mock.calls)).not.toContain("👍")
     } else {
       expect(body.message.text).toBe("fixture-v2")
     }
@@ -466,6 +486,32 @@ describe("forkpatch 8 enqueue gates", () => {
     const ids = mocks.addBulk.mock.calls.map(([jobs]) => jobs[0].opts.jobId)
     expect(new Set(ids).size).toBe(4)
     expect(ids[0]).toBe("chatbotx-event-msg_1-sent")
+  })
+  test("reactions dedup by the reaction's own wamid", async () => {
+    const { enqueueMessageEvent } = await import(
+      "../src/events/message/handlers/forward-message-event"
+    )
+    for (const eventId of ["wamid.r1", "wamid.r2", "wamid.r1"]) {
+      await enqueueMessageEvent(
+        {
+          event: "message_reaction",
+          workspaceId: "ws_1",
+          inboxId: "inb_1",
+          channel: "whatsapp",
+          messageId: "msg_1",
+          messageCreatedAt: "2026-11-14T10:15:01Z",
+          by: "contact",
+          at: "2026-11-14T10:15:01Z",
+          eventId,
+          emoji: "👍",
+        },
+        enabledConfig,
+      )
+    }
+    const ids = mocks.addBulk.mock.calls.map(([jobs]) => jobs[0].opts.jobId)
+    expect(ids[0]).toBe(ids[2])
+    expect(ids[0]).not.toBe(ids[1])
+    expect(ids[0]).toMatch(REACTION_JOB_ID)
   })
   test("disabled or disallowed config enqueues no echoes or events", async () => {
     const { enqueueMessageEvent } = await import(

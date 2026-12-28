@@ -1301,6 +1301,9 @@ const dispatchWebhookResult = async (
             action: reaction.action,
             emoji: reaction.emoji,
             contactSourceId,
+            // DSG forkpatch 11
+            eventId: result.data.message.id,
+            timestamp: result.data.message.timestamp,
           },
         },
         {
