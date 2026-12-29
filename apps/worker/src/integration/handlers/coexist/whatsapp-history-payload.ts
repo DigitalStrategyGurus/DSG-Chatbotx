@@ -1,4 +1,5 @@
 import { readWhatsappReaction } from "@chatbotx.io/integration-whatsapp/lib/reaction"
+import { describeSharedContent } from "@chatbotx.io/integration-whatsapp/lib/shared-content"
 import {
   guessFileTypeFromMimeType,
   type IncomingAttachment,
@@ -194,6 +195,17 @@ const extractMedia = (
   }
   return null
 }
+
+/**
+ * DSG forkpatch 13: a contact card or location gets readable text; any other
+ * type without a body keeps its `[type]` placeholder.
+ */
+const readItemText = (
+  item: z.infer<typeof waMessageSchema> | z.infer<typeof waEchoSchema>,
+): string =>
+  item.text?.body ??
+  describeSharedContent(item) ??
+  (item.type ? `[${item.type}]` : "")
 
 /**
  * Convert one extracted Meta media payload into the SDK shape inserted by
@@ -516,7 +528,7 @@ const collectThread = (
       }
       continue
     }
-    const text = message.text?.body ?? (message.type ? `[${message.type}]` : "")
+    const text = readItemText(message)
     const media = extractMedia(message)
     const attachment = media
       ? buildWaIncomingAttachment(media.fileType, media.payload)
@@ -641,7 +653,7 @@ const collectEchoes = (
       }
       continue
     }
-    const text = echo.text?.body ?? (echo.type ? `[${echo.type}]` : "")
+    const text = readItemText(echo)
     const media = extractMedia(echo)
     const attachment = media
       ? buildWaIncomingAttachment(media.fileType, media.payload)

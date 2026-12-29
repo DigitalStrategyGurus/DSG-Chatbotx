@@ -19,6 +19,10 @@ import {
   readThreadControlReceiveInfo,
 } from "../../lib/conversation-routing"
 import { extractWhatsappUserIdentity } from "../../lib/raw-identity"
+import {
+  describeSharedContacts,
+  describeSharedLocation,
+} from "../../lib/shared-content"
 import { asString } from "../../lib/value"
 import type { WhatsappAuthValue, WhatsappWebhookEvent } from "../../schema"
 import {
@@ -109,20 +113,17 @@ const parseTextMessage: WhatsappMessageParser<"text"> = (
 
 const parseLocationMessage: WhatsappMessageParser<"location"> = (message) => {
   const attached = message.location
-  const label = [attached.name, attached.address].filter(Boolean).join(": ")
 
   return {
     contentType: contentTypes.enum.location,
-    // `[...].join(": ") ?? "Received location"` never fell back — `join`
-    // never returns null/undefined — so a location with neither field used to
-    // silently produce `""`. Fixed here (owner decision, 2026-07-31).
-    text: label || "Received location",
+    // DSG forkpatch 13: readable text; coordinates stay in contentAttributes.
+    text: describeSharedLocation(attached) ?? "Received location",
     contentAttributes: attached,
   }
 }
 
 const parseContactsMessage: WhatsappMessageParser<"contacts"> = (message) => ({
-  text: "Received contacts",
+  text: describeSharedContacts(message.contacts) ?? "Received contacts",
   contentAttributes: { contacts: message.contacts },
 })
 

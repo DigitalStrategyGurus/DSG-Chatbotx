@@ -23,7 +23,8 @@ met prefix `forkpatch(<n>):` op een branch `dsg/v<upstream-versie>`.
 | 9 | Lezen via de API stuurt status read naar het kanaal (S31) | dsg.6 |
 | 10 | Eén bijlage van één bericht wissen via de publieke API (Odaveth S46) | dsg.8 |
 | 11 | Emoji-reacties van patiënt en kliniek naar Unibox (S34) | dsg.9 |
-| 12 | Reactie op een nog onbekend bericht toch naar Unibox (S34) | nog niet getagd |
+| 12 | Reactie op een nog onbekend bericht toch naar Unibox (S34) | dsg.10 |
+| 13 | Contactkaart en locatie als leesbare tekst (S34) | nog niet getagd |
 
 ## Forkpatch 5: provisioning-API
 
@@ -139,6 +140,27 @@ Aanvulling op fork-only patch 5: `packages/business/src/provisioning/service.ts`
 `packages/business/__tests__/provisioning-token-service.test.ts` en
 `apps/builder/__tests__/internal-provisioning-tokens-route.test.ts`.
 Bestaande upstream-regels zijn niet gewijzigd of verwijderd.
+
+## Forkpatch 13: contactkaart en locatie als leesbare tekst (S34)
+
+Een contactkaart of locatie kwam aan als `[contacts]`, `[location]`, `Received contacts` of
+`Received location`. De inhoud was daardoor alleen op de gsm te zien.
+
+- **Contactkaart:** `👤 naam, nummer(s), e-mail`, één regel per kaart.
+- **Locatie:** `📍 naam, adres` met daaronder een Google Maps-link op de coördinaten.
+- **Waar:** berichten van de patiënt, echo's van de klinieksgsm en de geschiedenisimport.
+- **Niets leesbaars in de payload:** de oude tekst blijft staan. Andere types houden `[type]`.
+- `contentType` en `contentAttributes` blijven gelijk; flows lezen de coördinaten daaruit.
+- Bestaande berichten veranderen niet. Geen tabel, geen migratie, geen nieuwe env; Unibox
+  hoeft niet mee te wijzigen.
+- De vorm van een echo is overgenomen van een inkomend bericht en nog niet met een echte
+  echo getest.
+
+Geraakte upstream-bestanden: `integrations/whatsapp/package.json` (export
+`./lib/shared-content`), `integrations/whatsapp/src/handlers/message/incomming-message.ts`,
+`apps/worker/src/integration/handlers/coexist/whatsapp-history-payload.ts`. Test:
+`incoming-message-parsers.test.ts`. Nieuw: `integrations/whatsapp/src/lib/shared-content.ts`,
+`shared-content.test.ts`, `whatsapp-forkpatch13-shared-content.test.ts`.
 
 ## Forkpatch 12: reactie op een nog onbekend bericht (S34)
 

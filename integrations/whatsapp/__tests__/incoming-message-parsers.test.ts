@@ -214,15 +214,17 @@ describe("WhatsApp receiveMessage — location / contacts / order", () => {
       }),
     )
 
-    expect(result.message?.text).toBe("Office: 123 Main St")
+    expect(result.message?.text).toBe(
+      "📍 Office, 123 Main St\nhttps://www.google.com/maps?q=10,20",
+    )
     expect(result.message?.contentType).toBe("location")
   })
 
-  test("location with neither name nor address falls back to a fixed label", async () => {
+  test("location without any usable field falls back to a fixed label", async () => {
     const result = await receiveMessage(
       buildProps({
         type: "location",
-        location: { latitude: "10.0", longitude: "20.0" },
+        location: { latitude: "", longitude: "" },
       }),
     )
 
@@ -232,13 +234,13 @@ describe("WhatsApp receiveMessage — location / contacts / order", () => {
     expect(result.message?.text).toBe("Received location")
   })
 
-  test("contacts sets a fixed text and carries the contacts payload", async () => {
+  test("contacts sets a readable text and carries the contacts payload", async () => {
     const contacts = [{ name: { formatted_name: "Jane Doe" } }]
     const result = await receiveMessage(
       buildProps({ type: "contacts", contacts }),
     )
 
-    expect(result.message?.text).toBe("Received contacts")
+    expect(result.message?.text).toBe("👤 Jane Doe")
     expect(result.message?.contentAttributes).toEqual({ contacts })
   })
 
