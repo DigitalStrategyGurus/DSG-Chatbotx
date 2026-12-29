@@ -3,6 +3,9 @@
  *
  * ChatbotX does not store the reaction on the original; Unibox keeps the
  * current one per message and party. Logs carry ids only: an emoji is content.
+ *
+ * Forkpatch 12: a reaction can overtake its message (Coexistence echoes wait for
+ * a flush). It is then sent with the original's wamid only; Unibox holds it.
  */
 import {
   contactInboxRepository,
@@ -37,7 +40,8 @@ type ResolvedReaction = Omit<
   BusinessReaction,
   "contactWaId" | "contactUserId"
 > & {
-  contactInboxId: string
+  /** Null when the contact is not known (yet). */
+  contactInboxId: string | null
 }
 
 export async function forwardWhatsappReactions(input: {
@@ -50,13 +54,19 @@ export async function forwardWhatsappReactions(input: {
   if (reactions.length === 0 || !isForwardingOn()) {
     return
   }
+  const known = reactions.filter((r) => r.contactInboxId !== null)
   const repository = await createMessageRepository()
-  const rows = await repository.findManyBySourceIds({
-    workspaceId,
-    contactInboxIds: [...new Set(reactions.map((r) => r.contactInboxId))],
-    sourceIds: [...new Set(reactions.map((r) => r.sourceId))],
-    sinceTime: new Date(0),
-  })
+  const rows =
+    known.length === 0
+      ? []
+      : await repository.findManyBySourceIds({
+          workspaceId,
+          contactInboxIds: [
+            ...new Set(known.flatMap((r) => r.contactInboxId ?? [])),
+          ],
+          sourceIds: [...new Set(known.map((r) => r.sourceId))],
+          sinceTime: new Date(0),
+        })
   const originals = new Map(
     rows.map((row) => [`${row.contactInboxId}:${row.sourceId}`, row]),
   )
@@ -64,24 +74,32 @@ export async function forwardWhatsappReactions(input: {
     const original = originals.get(
       `${reaction.contactInboxId}:${reaction.sourceId}`,
     )
-    if (!original) {
-      logger.info(
-        { inboxId, eventId: reaction.eventId, sourceId: reaction.sourceId },
-        "[whatsapp-reaction] original not found",
-      )
-      continue
-    }
-    await enqueueMessageEvent({
-      event: "message_reaction",
+    const event = {
+      event: "message_reaction" as const,
       workspaceId,
       channel: "whatsapp",
       inboxId,
-      messageId: original.id,
-      messageCreatedAt: new Date(original.createdAt).toISOString(),
       by,
       at: reaction.at ?? new Date().toISOString(),
       eventId: reaction.eventId,
       emoji: reaction.emoji,
+    }
+    if (original) {
+      await enqueueMessageEvent({
+        ...event,
+        messageId: original.id,
+        messageCreatedAt: new Date(original.createdAt).toISOString(),
+      })
+      continue
+    }
+    logger.info(
+      { inboxId, eventId: reaction.eventId, sourceId: reaction.sourceId },
+      "[whatsapp-reaction] original not found; forwarded by source id",
+    )
+    await enqueueMessageEvent({
+      ...event,
+      messageId: null,
+      messageSourceId: reaction.sourceId,
     })
   }
 }
@@ -107,14 +125,7 @@ export async function forwardBusinessReactions(input: {
           where: { inboxId, ...where },
         }),
     )
-    if (match) {
-      resolved.push({ ...reaction, contactInboxId: match.row.id })
-    } else {
-      logger.info(
-        { inboxId, eventId: reaction.eventId, sourceId: reaction.sourceId },
-        "[whatsapp-reaction] contact inbox not found",
-      )
-    }
+    resolved.push({ ...reaction, contactInboxId: match?.row.id ?? null })
   }
   await forwardWhatsappReactions({
     workspaceId,

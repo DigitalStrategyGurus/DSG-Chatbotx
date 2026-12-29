@@ -7747,6 +7747,16 @@ describe("processMessageReaction — forkpatch 11", () => {
     ).toBeNull()
   })
 
+  test("an unknown contact is forwarded by source id, without a row", async () => {
+    mockFindContactInbox.mockResolvedValue(undefined)
+    await processMessageReaction(reaction)
+    expect(mockForwardWhatsappReactions).toHaveBeenCalledTimes(1)
+    expect(
+      mockForwardWhatsappReactions.mock.calls[0]?.[0].reactions[0],
+    ).toMatchObject({ contactInboxId: null, sourceId: "wamid.original" })
+    expect(mockCreateOrUpdate).not.toHaveBeenCalled()
+  })
+
   test("a failed enqueue leaves the row to the retry", async () => {
     mockForwardWhatsappReactions.mockRejectedValue(new Error("redis"))
     await expect(processMessageReaction(reaction)).rejects.toThrow("redis")

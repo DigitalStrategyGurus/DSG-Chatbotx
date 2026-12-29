@@ -2256,6 +2256,27 @@ export const processMessageReaction = async (
       integrationIdentifier,
     )
 
+  // DSG forkpatch 11 and 12: a null contact inbox is sent on by source id.
+  const forwardReaction = async (contactInboxId: string | null) => {
+    if (integrationType !== "whatsapp" || !eventId) {
+      return
+    }
+    await forwardWhatsappReactions({
+      workspaceId: inbox.workspaceId,
+      inboxId: inbox.id,
+      by: "contact",
+      reactions: [
+        {
+          contactInboxId,
+          sourceId: messageId,
+          eventId,
+          emoji: action === "react" ? (emoji ?? null) : null,
+          at: normalizeEpochTimestamp(timestamp)?.toISOString(),
+        },
+      ],
+    })
+  }
+
   const existingContactMatch = await resolveExistingContactInbox({
     inbox,
     incomingContact: { sourceId: contactSourceId },
@@ -2265,6 +2286,7 @@ export const processMessageReaction = async (
       { contactSourceId, messageId },
       "processMessageReaction: contact not found — skipping",
     )
+    await forwardReaction(null)
     return
   }
   const existingContactInbox = existingContactMatch.row
@@ -2287,22 +2309,7 @@ export const processMessageReaction = async (
   // DSG forkpatch 11: outside the `isNew` branch, because the row's key has no
   // time in it: the same emoji after a removal hits the old row. Before the
   // row, so a retry after a failed enqueue still runs the `isNew` effects.
-  if (integrationType === "whatsapp" && eventId) {
-    await forwardWhatsappReactions({
-      workspaceId: inbox.workspaceId,
-      inboxId: inbox.id,
-      by: "contact",
-      reactions: [
-        {
-          contactInboxId: existingContactInbox.id,
-          sourceId: messageId,
-          eventId,
-          emoji: action === "react" ? (emoji ?? null) : null,
-          at: normalizeEpochTimestamp(timestamp)?.toISOString(),
-        },
-      ],
-    })
-  }
+  await forwardReaction(existingContactInbox.id)
 
   const { message: reactionRow, isNew } = await repository.createOrUpdate({
     id: createId(),

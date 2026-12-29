@@ -107,7 +107,18 @@ describe("forkpatch 11: parsing", () => {
   })
 })
 
-describe("forkpatch 11: forwarding business reactions", () => {
+describe("forkpatch 11 and 12: forwarding business reactions", () => {
+  const early = {
+    ...scope,
+    event: "message_reaction",
+    channel: "whatsapp",
+    messageId: null,
+    messageSourceId: "wamid.original",
+    by: "business",
+    at,
+    eventId: "wamid.reaction",
+    emoji: "👍",
+  }
   const send = (...items: ReturnType<typeof reactionItem>[]) =>
     forwardBusinessReactions({
       ...scope,
@@ -142,19 +153,33 @@ describe("forkpatch 11: forwarding business reactions", () => {
   test.each([
     "contact",
     "message",
-  ])("unknown %s logs ids only", async (kind) => {
+  ])("unknown %s is forwarded by source id, logging ids only", async (kind) => {
     if (kind === "contact") {
       mocks.contactInbox.mockResolvedValue(undefined)
     } else {
       mocks.messages.mockResolvedValue([])
     }
     await send(reactionItem("👍"))
-    expect(mocks.forward).not.toHaveBeenCalled()
+    expect(mocks.forward.mock.calls).toEqual([[early]])
+    expect(mocks.messages).toHaveBeenCalledTimes(kind === "contact" ? 0 : 1)
     expect(mocks.logger.info.mock.calls[0]?.[0]).toEqual({
       inboxId: "inbox_fake",
       eventId: "wamid.reaction",
       sourceId: "wamid.original",
     })
+  })
+
+  test("one batch mixes a known and an early original", async () => {
+    await send(reactionItem("👍"), {
+      ...reactionItem("👍", "wamid.r2"),
+      reaction: { message_id: "wamid.later", emoji: "👍" },
+    })
+    expect(
+      mocks.forward.mock.calls.map(([d]) => [d.messageId, d.messageSourceId]),
+    ).toEqual([
+      ["100", undefined],
+      [null, "wamid.later"],
+    ])
   })
 
   test("finds a phone-keyed contact when the echo has only the user id", async () => {
@@ -182,7 +207,7 @@ describe("forkpatch 11: forwarding business reactions", () => {
     expect(mocks.forward).not.toHaveBeenCalled()
   })
 
-  test("a message of another contact with the same wamid is not a match", async () => {
+  test("a message of another contact never lends its id", async () => {
     mocks.messages.mockResolvedValue([
       {
         id: "200",
@@ -192,6 +217,6 @@ describe("forkpatch 11: forwarding business reactions", () => {
       },
     ])
     await send(reactionItem("👍"))
-    expect(mocks.forward).not.toHaveBeenCalled()
+    expect(mocks.forward.mock.calls).toEqual([[early]])
   })
 })
