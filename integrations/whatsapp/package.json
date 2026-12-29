@@ -31,6 +31,7 @@
     "./api/*": "./src/api/*.ts",
     "./constants": "./src/constants.ts",
     "./lib/reaction": "./src/lib/reaction.ts",
+    "./lib/shared-content": "./src/lib/shared-content.ts",
     "./test-handlers": "./src/test-handlers.ts",
     "./exception": "./src/exception.ts"
   },
