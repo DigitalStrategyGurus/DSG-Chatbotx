@@ -66,9 +66,24 @@ export type ForwardMessageEvent =
       emoji: string | null
     }
 
+/**
+ * DSG forkpatch 12: a reaction whose original is not stored yet. The receiver
+ * matches it on `messageSourceId`, the wamid of the message reacted to.
+ */
+export type ForwardEarlyReaction = Omit<
+  WebhookJobForwardInbound["data"],
+  "messageId" | "messageCreatedAt"
+> &
+  Extract<ForwardMessageEvent, { event: "message_reaction" }> & {
+    messageId: null
+    messageSourceId: string
+  }
+
 export type WebhookJobForwardMessageEvent = {
   type: "forwardMessageEvent"
-  data: WebhookJobForwardInbound["data"] & ForwardMessageEvent
+  data:
+    | (WebhookJobForwardInbound["data"] & ForwardMessageEvent)
+    | ForwardEarlyReaction
 }
 
 export type WebhookJobData =

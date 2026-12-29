@@ -21,8 +21,9 @@ met prefix `forkpatch(<n>):` op een branch `dsg/v<upstream-versie>`.
 | 7 | Inkomende kanaalberichten doorsturen naar Unibox (S20) | dsg.3 |
 | 8 | Coexistence-echo’s, wissen/bewerken als markering en berichtstatus naar Unibox | dsg.5 |
 | 9 | Lezen via de API stuurt status read naar het kanaal (S31) | dsg.6 |
-| 10 | Eén bijlage van één bericht wissen via de publieke API (Odaveth S46) | nog niet getagd |
-| 11 | Emoji-reacties van patiënt en kliniek naar Unibox (S34) | nog niet getagd |
+| 10 | Eén bijlage van één bericht wissen via de publieke API (Odaveth S46) | dsg.8 |
+| 11 | Emoji-reacties van patiënt en kliniek naar Unibox (S34) | dsg.9 |
+| 12 | Reactie op een nog onbekend bericht toch naar Unibox (S34) | nog niet getagd |
 
 ## Forkpatch 5: provisioning-API
 
@@ -139,6 +140,27 @@ Aanvulling op fork-only patch 5: `packages/business/src/provisioning/service.ts`
 `apps/builder/__tests__/internal-provisioning-tokens-route.test.ts`.
 Bestaande upstream-regels zijn niet gewijzigd of verwijderd.
 
+## Forkpatch 12: reactie op een nog onbekend bericht (S34)
+
+Een bericht vanaf de klinieksgsm komt pas na een flush van 60 s in de database. Een snellere
+reactie vond haar bericht niet en ging onder forkpatch 11 verloren. Ze gaat nu toch door;
+Unibox houdt ze vast tot het bericht binnenkomt, hoogstens 3 uur.
+
+- **Wanneer:** origineel of contact onbekend, voor een reactie van de patiënt en vanaf de
+  klinieksgsm. Ook als `findManyBySourceIds` een shardfout opvangt als "niets gevonden".
+- **Envelope** `message_reaction` zonder `message.id`, `contact` en `conversation`:
+  `message{sourceId}` en `reaction{by, emoji, at}`. Delivery-id
+  `reaction:<sha256 van de reactie-wamid>`.
+- **Queue-job:** `messageId: null` plus `messageSourceId`; geen bericht laden.
+- Een onbekend contact krijgt nog altijd geen activiteitsrij en wordt niet aangemaakt.
+- Vraagt Unibox vanaf dsg-unibox 76c0418; een oudere versie antwoordt 400 en de job stopt.
+- Geen tabel, geen migratie, geen nieuwe env.
+
+Aangepast: `packages/worker-config/src/queues/webhook/index.ts` en in `apps/worker/src/`:
+`integration/handlers/{received-message,whatsapp-reaction}.ts`,
+`events/message/handlers/forward-message-event.ts`, `webhook/services/forward-inbound.ts`.
+Tests: `received-message`, `inbound-forward`, `whatsapp-forkpatch11-reactions`.
+
 ## Forkpatch 11: emoji-reacties naar Unibox (S34)
 
 Een reactie hoort bij het bericht waarop gereageerd werd. ChatbotX geeft ze door en bewaart
@@ -157,11 +179,8 @@ config, ondertekening en retry als forkpatch 7 en 8. Geen migratie, geen nieuwe 
   `message{id,sourceId}` en `reaction{by, emoji, at}`; `by` is `contact` of `business`,
   `emoji: null` betekent weggehaald. Delivery-id
   `<message.id>:reaction:<sha256 van de reactie-wamid>`.
-- **Origineel of contact onbekend:** alleen ids loggen en stoppen; niet in de
-  patchbuffer van forkpatch 8.
-- **Bekende grenzen:** `findManyBySourceIds` vangt een shardfout op als "niets gevonden", dus
-  een databasestoring op dat moment kost de reactie (zelfde gedrag als forkpatch 8). Een
-  geschiedenisthread met alleen reacties maakt geen contact aan.
+- **Origineel of contact onbekend:** zie forkpatch 12.
+- **Bekende grens:** een geschiedenisthread met alleen reacties maakt geen contact aan.
 - De emoji is inhoud: hij staat in de queue-job en de envelope, nooit in een logregel.
 - De vorm van een echo-reactie (`reaction{message_id, emoji}`) is overgenomen van een
   inkomende reactie en nog niet met een echte echo getest.

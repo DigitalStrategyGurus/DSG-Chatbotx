@@ -12,6 +12,7 @@ import { createHash } from "node:crypto"
 import { contactInboxService, messageService } from "@chatbotx.io/business"
 import { signApiPayload } from "@chatbotx.io/integration-api/lib/signature"
 import type {
+  ForwardEarlyReaction,
   WebhookJobForwardInbound,
   WebhookJobForwardMessageEvent,
 } from "@chatbotx.io/worker-config"
@@ -40,7 +41,10 @@ export const messageEventDeliveryId = (data: ForwardData): string => {
   }
   if (data.event === "message_reaction") {
     const hash = createHash("sha256").update(data.eventId).digest("hex")
-    return `${data.messageId}:reaction:${hash}`
+    // Forkpatch 12: no message id yet, the reaction's own wamid is unique.
+    return data.messageId === null
+      ? `reaction:${hash}`
+      : `${data.messageId}:reaction:${hash}`
   }
   const prefix = `${data.messageId}:edited:`
   const raw = prefix + data.eventId
@@ -71,21 +75,49 @@ const defaultDeps: InboundForwardDeps = {
 const isRetryableStatus = (status: number): boolean =>
   status >= 500 || status === 408 || status === 429
 
+const forwardLogContext = (data: ForwardData) => ({
+  workspaceId: data.workspaceId,
+  channel: data.channel,
+  inboxId: data.inboxId,
+  messageId: data.messageId,
+  ...(data.messageId === null && { eventId: data.eventId }),
+})
+
+/**
+ * DSG forkpatch 12: ChatbotX does not know the message (yet), so there is no
+ * id, contact or conversation to send. Unibox holds the reaction until the
+ * message with this sourceId arrives.
+ */
+const earlyReactionEnvelope = (
+  data: ForwardEarlyReaction,
+  deps: InboundForwardDeps,
+): Record<string, unknown> => ({
+  event: data.event,
+  timestamp: deps.now().toISOString(),
+  workspaceId: data.workspaceId,
+  channel: data.channel,
+  inboxId: data.inboxId,
+  message: { sourceId: data.messageSourceId },
+  reaction: { by: data.by, emoji: data.emoji, at: data.at },
+})
+
 export async function forwardInboundMessage(
   data: ForwardData,
   config: InboundForwardConfig = getInboundForwardConfig(),
   deps: InboundForwardDeps = defaultDeps,
 ): Promise<"sent" | "skipped"> {
-  const logContext = {
-    workspaceId: data.workspaceId,
-    channel: data.channel,
-    inboxId: data.inboxId,
-    messageId: data.messageId,
-  }
+  const logContext = forwardLogContext(data)
 
   // Re-checked at run time: the env may have changed since the job was queued.
   if (!(config.enabled && config.channels.has(data.channel))) {
     return "skipped"
+  }
+
+  if (data.messageId === null) {
+    return await postEnvelope(earlyReactionEnvelope(data, deps), data, {
+      config,
+      deps,
+    })
   }
 
   let message: Awaited<ReturnType<typeof messageService.findByIdWithUrls>>
@@ -171,6 +203,21 @@ export async function forwardInboundMessage(
       }
     }
   }
+  return await postEnvelope(envelope, data, { config, deps })
+}
+
+async function postEnvelope(
+  envelope: Record<string, unknown>,
+  data: ForwardData,
+  {
+    config,
+    deps,
+  }: {
+    config: Extract<InboundForwardConfig, { enabled: true }>
+    deps: InboundForwardDeps
+  },
+): Promise<"sent"> {
+  const logContext = forwardLogContext(data)
   const rawBody = JSON.stringify(envelope)
   const timestamp = Math.floor(deps.now().getTime() / 1000).toString()
   const signature = await signApiPayload(config.secret, timestamp, rawBody)

@@ -7,6 +7,7 @@ import { verifyApiSignature } from "@chatbotx.io/integration-api/lib/signature"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 
 const REACTION_JOB_ID = /^chatbotx-event-msg_1-reaction-[0-9a-f]{64}$/
+const EARLY_REACTION_JOB_ID = /^chatbotx-event-early-reaction-[0-9a-f]{64}$/
 
 const mocks = vi.hoisted(() => ({
   addBulk: vi.fn(),
@@ -55,6 +56,19 @@ const payload = (
   messageId: "msg_1",
   ...overrides,
 })
+
+const earlyReaction = {
+  event: "message_reaction" as const,
+  workspaceId: "ws_1",
+  channel: "whatsapp",
+  inboxId: "inb_1",
+  messageId: null,
+  messageSourceId: "wamid.original",
+  by: "contact" as const,
+  at: "2026-11-14T10:15:01.000Z",
+  eventId: "wamid.reaction",
+  emoji: "👍",
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -372,6 +386,57 @@ describe("forwardInboundMessage (job)", () => {
     }
   })
 
+  test.each([
+    "👍",
+    null,
+  ])("an early reaction (%j) carries only the original's source id", async (emoji) => {
+    const { deps, fetchImpl } = makeDeps()
+    const result = await forwardInboundMessage(
+      {
+        ...earlyReaction,
+        emoji,
+      },
+      enabledConfig,
+      deps as any,
+    )
+    expect(result).toBe("sent")
+    expect(deps.loadMessage).not.toHaveBeenCalled()
+    const init = (fetchImpl.mock.calls[0] as any)[1]
+    const { timestamp, ...body } = JSON.parse(init.body)
+    expect(timestamp).toEqual(expect.any(String))
+    expect(body).toEqual({
+      event: "message_reaction",
+      workspaceId: "ws_1",
+      channel: "whatsapp",
+      inboxId: "inb_1",
+      message: { sourceId: "wamid.original" },
+      reaction: { by: "contact", emoji, at: earlyReaction.at },
+    })
+    const hash = createHash("sha256").update("wamid.reaction").digest("hex")
+    expect(init.headers["X-ChatbotX-Delivery"]).toBe(`reaction:${hash}`)
+    expect(
+      await verifyApiSignature(
+        SECRET,
+        init.headers["X-ChatbotX-Timestamp"],
+        init.body,
+        init.headers["X-ChatbotX-Signature"].replace("sha256=", ""),
+      ),
+    ).toBe(true)
+    expect(mocks.logger.info.mock.calls[0]?.[0]).toMatchObject({
+      messageId: null,
+      eventId: "wamid.reaction",
+    })
+    expect(JSON.stringify(mocks.logger.info.mock.calls)).not.toContain("👍")
+  })
+
+  test("an early reaction is retried on 503", async () => {
+    const { deps, fetchImpl } = makeDeps()
+    fetchImpl.mockResolvedValue(new Response(null, { status: 503 }))
+    await expect(
+      forwardInboundMessage(earlyReaction, enabledConfig, deps as any),
+    ).rejects.toThrow("HTTP 503")
+  })
+
   test("long Meta edit ids keep delivery headers below 100 characters", async () => {
     const { deps, fetchImpl } = makeDeps()
     await forwardInboundMessage(
@@ -512,6 +577,18 @@ describe("forkpatch 8 enqueue gates", () => {
     expect(ids[0]).toBe(ids[2])
     expect(ids[0]).not.toBe(ids[1])
     expect(ids[0]).toMatch(REACTION_JOB_ID)
+  })
+  test("early reactions dedup by the reaction's own wamid too", async () => {
+    const { enqueueMessageEvent } = await import(
+      "../src/events/message/handlers/forward-message-event"
+    )
+    for (const eventId of ["wamid.r1", "wamid.r2", "wamid.r1"]) {
+      await enqueueMessageEvent({ ...earlyReaction, eventId }, enabledConfig)
+    }
+    const ids = mocks.addBulk.mock.calls.map(([jobs]) => jobs[0].opts.jobId)
+    expect(ids[0]).toBe(ids[2])
+    expect(ids[0]).not.toBe(ids[1])
+    expect(ids[0]).toMatch(EARLY_REACTION_JOB_ID)
   })
   test("disabled or disallowed config enqueues no echoes or events", async () => {
     const { enqueueMessageEvent } = await import(

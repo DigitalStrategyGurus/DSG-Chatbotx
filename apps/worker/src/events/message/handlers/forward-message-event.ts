@@ -33,7 +33,9 @@ export async function enqueueMessageEvent(
       data: { type: WebhookJobAction.forwardMessageEvent, data },
       opts: {
         ...INBOUND_FORWARD_JOB_OPTIONS,
-        jobId: `chatbotx-event-${data.messageId}-${suffix}`,
+        // Forkpatch 12: an early reaction has no message id; the hash of the
+        // reaction's own wamid in the suffix keeps the key unique.
+        jobId: `chatbotx-event-${data.messageId ?? "early"}-${suffix}`,
       },
     },
   ])
